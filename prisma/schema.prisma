@@ -1,0 +1,261 @@
+// Boutiqaat Offline Sales - Prisma schema
+// Standalone prototype (Odoo-free). Deploy target: Vercel + hosted Postgres (Neon/Vercel Postgres).
+//
+// MOCK integration points are documented at the model level here and enforced
+// in application code under lib/. Search for "MOCK:" across the codebase.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Module 3: Access control (store scoping)
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  isSuperuser  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  storeAccess         StoreAccess[]
+  replenishmentReqs   ReplenishmentRequest[]  @relation("RequestCreatedBy")
+  corrections         ReceivingCorrection[]
+  unexpectedLogs      ReceivingUnexpectedLog[]
+
+  @@map("users")
+}
+
+model Store {
+  id     String  @id @default(cuid())
+  code   String  @unique
+  name   String
+  active Boolean @default(true)
+
+  storeAccess           StoreAccess[]
+  replenishmentRequests ReplenishmentRequest[]
+  receivingTOs          ReceivingTO[]
+
+  @@map("stores")
+}
+
+// Grants a user ticket-driven access to a store. Never delete a grant when
+// access is revoked -- set active=false so the audit trail (which ticket
+// authorized which access, and when it was revoked) is preserved.
+model StoreAccess {
+  id              String   @id @default(cuid())
+  userId          String
+  storeId         String
+  ticketReference String
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@index([userId, active])
+  @@map("store_access")
+}
+
+// ---------------------------------------------------------------------------
+// Shared: minimal product catalog (stand-in for the real PIM/OFS catalog)
+// ---------------------------------------------------------------------------
+
+enum TrackingType {
+  none
+  lot
+  serial
+}
+
+model Product {
+  id           String       @id @default(cuid())
+  sku          String       @unique // also used as the "barcode" for scan MOCKs
+  name         String
+  tracking     TrackingType @default(none)
+  qtyAvailable Float        @default(0) // MOCK: stand-in for real-time OFS sellable stock
+
+  replenishmentLines ReplenishmentRequestLine[]
+  boxLines           ReceivingBoxLine[]
+
+  @@map("products")
+}
+
+// A simple named counter used to generate human-readable sequences like
+// REQ-00001 / TO-00001 without relying on DB-specific sequence formatting.
+model Counter {
+  key   String @id
+  value Int    @default(0)
+
+  @@map("counters")
+}
+
+// ---------------------------------------------------------------------------
+// Module 1: Store replenishment request (PO)
+// ---------------------------------------------------------------------------
+
+enum ReplenishmentState {
+  draft
+  submitted
+  confirmed
+  rejected
+}
+
+model ReplenishmentRequest {
+  id          String              @id @default(cuid())
+  name        String              @unique // REQ-00001
+  storeId     String
+  requestDate DateTime            @default(now())
+  state       ReplenishmentState  @default(draft)
+  createdById String
+
+  store     Store                      @relation(fields: [storeId], references: [id])
+  createdBy User                       @relation("RequestCreatedBy", fields: [createdById], references: [id])
+  lines     ReplenishmentRequestLine[]
+  receivingTOs ReceivingTO[]
+
+  @@index([storeId])
+  @@index([state])
+  @@map("replenishment_requests")
+}
+
+enum PriorityWeight {
+  offline_only
+  combined
+}
+
+model ReplenishmentRequestLine {
+  id            String         @id @default(cuid())
+  requestId     String
+  productId     String
+  requestedQty  Float
+  // MOCK field: in production this is populated by a real-time OFS stock /
+  // FEFO validation call. Here it is either entered manually or auto-filled
+  // by the "Confirm" action's stub check (see lib/replenishment.ts).
+  confirmedQty  Float          @default(0)
+  priorityWeight PriorityWeight @default(combined)
+
+  request ReplenishmentRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  product Product              @relation(fields: [productId], references: [id])
+
+  @@index([requestId])
+  @@map("replenishment_request_lines")
+}
+
+// ---------------------------------------------------------------------------
+// Module 2: Store receiving (GRN)
+// ---------------------------------------------------------------------------
+
+enum ReceivingToState {
+  shipped
+  partially_received
+  completed
+  completed_with_discrepancy
+}
+
+model ReceivingTO {
+  id        String           @id @default(cuid())
+  name      String           @unique // TO-00001
+  storeId   String
+  requestId String?
+  state     ReceivingToState @default(shipped)
+
+  store   Store                  @relation(fields: [storeId], references: [id])
+  request ReplenishmentRequest?  @relation(fields: [requestId], references: [id])
+  boxes   ReceivingBox[]
+  unexpectedLogs ReceivingUnexpectedLog[]
+
+  @@index([storeId])
+  @@index([state])
+  @@map("receiving_tos")
+}
+
+enum ReceivingBoxState {
+  not_started
+  in_progress
+  completed
+  completed_discrepancy
+}
+
+model ReceivingBox {
+  id      String            @id @default(cuid())
+  toId    String
+  boxCode String
+  state   ReceivingBoxState @default(not_started)
+
+  to    ReceivingTO        @relation(fields: [toId], references: [id], onDelete: Cascade)
+  lines ReceivingBoxLine[]
+  unexpectedLogs ReceivingUnexpectedLog[]
+
+  @@index([toId])
+  @@map("receiving_boxes")
+}
+
+enum DiscrepancyReason {
+  damaged
+  expired
+  miscount
+  missing
+  mis_shipped
+}
+
+model ReceivingBoxLine {
+  id                String             @id @default(cuid())
+  boxId             String
+  productId         String
+  lotSerial         String?
+  expectedQty       Float
+  scannedQty        Float              @default(0)
+  discrepancyReason DiscrepancyReason?
+
+  box         ReceivingBox          @relation(fields: [boxId], references: [id], onDelete: Cascade)
+  product     Product               @relation(fields: [productId], references: [id])
+  corrections ReceivingCorrection[]
+
+  @@index([boxId])
+  @@map("receiving_box_lines")
+}
+
+// Append-only audit trail for recount adjustments. Application code must
+// only ever call create() against this model -- see lib/receiving.ts
+// (_recordCorrection) and the DB trigger in the init migration that blocks
+// UPDATE/DELETE at the database level as a hard backstop.
+model ReceivingCorrection {
+  id                  String            @id @default(cuid())
+  boxLineId           String
+  previousScannedQty  Float
+  newScannedQty       Float
+  reason              DiscrepancyReason
+  correctedById       String
+  correctedAt         DateTime          @default(now())
+
+  boxLine     ReceivingBoxLine @relation(fields: [boxLineId], references: [id])
+  correctedBy User             @relation(fields: [correctedById], references: [id])
+
+  @@index([boxLineId])
+  @@map("receiving_corrections")
+}
+
+// A scanned barcode that does not match any expected product in the box.
+// Logged rather than silently dropped, per spec.
+model ReceivingUnexpectedLog {
+  id         String   @id @default(cuid())
+  toId       String
+  boxId      String
+  barcode    String
+  scannedById String
+  scannedAt  DateTime @default(now())
+
+  to         ReceivingTO  @relation(fields: [toId], references: [id], onDelete: Cascade)
+  box        ReceivingBox @relation(fields: [boxId], references: [id], onDelete: Cascade)
+  scannedBy  User         @relation(fields: [scannedById], references: [id])
+
+  @@index([boxId])
+  @@map("receiving_unexpected_logs")
+}

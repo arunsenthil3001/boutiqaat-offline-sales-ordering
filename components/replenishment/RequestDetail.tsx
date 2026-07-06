@@ -1,0 +1,218 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+
+type Product = { id: string; sku: string; name: string };
+type Line = {
+  id: string;
+  requestedQty: number;
+  confirmedQty: number;
+  priorityWeight: "offline_only" | "combined";
+  product: { id: string; sku: string; name: string };
+};
+type RequestData = {
+  id: string;
+  name: string;
+  state: "draft" | "submitted" | "confirmed" | "rejected";
+  requestDate: string;
+  store: { id: string; name: string };
+  lines: Line[];
+};
+
+const STATE_COLORS: Record<string, string> = {
+  draft: "bg-zinc-100 text-zinc-700",
+  submitted: "bg-blue-100 text-blue-700",
+  confirmed: "bg-green-100 text-green-700",
+  rejected: "bg-red-100 text-red-700",
+};
+
+export default function RequestDetail({
+  request,
+  products,
+}: {
+  request: RequestData;
+  products: Product[];
+}) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const [productId, setProductId] = useState(products[0]?.id ?? "");
+  const [requestedQty, setRequestedQty] = useState(1);
+  const [priorityWeight, setPriorityWeight] = useState<"offline_only" | "combined">("combined");
+
+  const isDraft = request.state === "draft";
+
+  async function addLine() {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/replenishment/${request.id}/lines`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productId, requestedQty: Number(requestedQty), priorityWeight }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setError(body.error ?? "Could not add line");
+        return;
+      }
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeLine(lineId: string) {
+    setBusy(true);
+    try {
+      await fetch(`/api/replenishment/${request.id}/lines/${lineId}`, { method: "DELETE" });
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirm() {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/replenishment/${request.id}/confirm`, { method: "POST" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setError(body.error ?? "Could not confirm request");
+        return;
+      }
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-zinc-200 bg-white p-4">
+        <div>
+          <h1 className="text-xl font-semibold">{request.name}</h1>
+          <p className="text-sm text-zinc-600">{request.store.name}</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className={`rounded px-2 py-1 text-xs font-medium ${STATE_COLORS[request.state]}`}>
+            {request.state}
+          </span>
+          {isDraft && (
+            <button
+              onClick={confirm}
+              disabled={busy || request.lines.length === 0}
+              className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+            >
+              Confirm
+            </button>
+          )}
+        </div>
+      </div>
+
+      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+
+      <div className="mt-6 overflow-hidden rounded-lg border border-zinc-200 bg-white">
+        <table className="w-full text-sm">
+          <thead className="bg-zinc-50 text-left text-xs uppercase text-zinc-500">
+            <tr>
+              <th className="px-4 py-2">Product</th>
+              <th className="px-4 py-2">Priority</th>
+              <th className="px-4 py-2 text-right">Requested Qty</th>
+              <th className="px-4 py-2 text-right">Confirmed Qty</th>
+              {isDraft && <th className="px-4 py-2" />}
+            </tr>
+          </thead>
+          <tbody>
+            {request.lines.map((line) => {
+              const gap = line.requestedQty - line.confirmedQty;
+              return (
+                <tr key={line.id} className="border-t border-zinc-100">
+                  <td className="px-4 py-2">
+                    {line.product.name} <span className="text-zinc-400">({line.product.sku})</span>
+                  </td>
+                  <td className="px-4 py-2">{line.priorityWeight}</td>
+                  <td className="px-4 py-2 text-right">{line.requestedQty}</td>
+                  <td className="px-4 py-2 text-right">
+                    <span className={gap > 0 ? "font-medium text-amber-600" : ""}>{line.confirmedQty}</span>
+                    {gap > 0 && (
+                      <span className="ml-2 text-xs text-amber-600">(short by {gap})</span>
+                    )}
+                  </td>
+                  {isDraft && (
+                    <td className="px-4 py-2 text-right">
+                      <button
+                        onClick={() => removeLine(line.id)}
+                        disabled={busy}
+                        className="text-xs text-red-600 hover:underline disabled:opacity-50"
+                      >
+                        Remove
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+            {request.lines.length === 0 && (
+              <tr>
+                <td colSpan={5} className="px-4 py-6 text-center text-zinc-500">
+                  No lines yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {isDraft && (
+        <div className="mt-6 flex flex-wrap items-end gap-3 rounded-lg border border-zinc-200 bg-white p-4">
+          <div>
+            <label className="block text-xs font-medium text-zinc-500">Product</label>
+            <select
+              value={productId}
+              onChange={(e) => setProductId(e.target.value)}
+              className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm"
+            >
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.sku})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-500">Requested Qty</label>
+            <input
+              type="number"
+              min={1}
+              value={requestedQty}
+              onChange={(e) => setRequestedQty(Number(e.target.value))}
+              className="mt-1 w-24 rounded border border-zinc-300 px-2 py-1 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-500">Priority</label>
+            <select
+              value={priorityWeight}
+              onChange={(e) => setPriorityWeight(e.target.value as "offline_only" | "combined")}
+              className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm"
+            >
+              <option value="combined">combined</option>
+              <option value="offline_only">offline_only</option>
+            </select>
+          </div>
+          <button
+            onClick={addLine}
+            disabled={busy || !productId}
+            className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+          >
+            Add Line
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
