@@ -8,6 +8,9 @@ function isPublic(pathname: string) {
   return (
     PUBLIC_PATHS.includes(pathname) ||
     pathname.startsWith("/api/auth/login") ||
+    // Deployment bootstrap: guarded by its own AUTH_SECRET header check
+    // instead of a session cookie, since no user exists to log in with yet.
+    pathname.startsWith("/api/admin/seed") ||
     pathname.startsWith("/_next") ||
     pathname === "/favicon.ico"
   );
