@@ -17,11 +17,13 @@ export default async function ReplenishmentListPage({
 
   const { store, state } = await searchParams;
   const allowedStoreIds = await getAllowedStoreIds(user.id);
-  const stores = await prisma.store.findMany({ where: { id: { in: allowedStoreIds } }, orderBy: { name: "asc" } });
-  const requests = await listReplenishmentRequests(user.id, {
-    storeId: store || undefined,
-    state: (state as ReplenishmentState | undefined) || undefined,
-  });
+  const [stores, requests] = await Promise.all([
+    prisma.store.findMany({ where: { id: { in: allowedStoreIds } }, orderBy: { name: "asc" } }),
+    listReplenishmentRequests(user.id, {
+      storeId: store || undefined,
+      state: (state as ReplenishmentState | undefined) || undefined,
+    }),
+  ]);
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">

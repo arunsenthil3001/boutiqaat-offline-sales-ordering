@@ -28,7 +28,7 @@ model User {
   storeAccess         StoreAccess[]
   replenishmentReqs   ReplenishmentRequest[]  @relation("RequestCreatedBy")
   corrections         ReceivingCorrection[]
-  unexpectedLogs      ReceivingUnexpectedLog[]
+  scanEvents          ReceivingScanEvent[]
 
   @@map("users")
 }
@@ -78,11 +78,13 @@ model Product {
   id           String       @id @default(cuid())
   sku          String       @unique // also used as the "barcode" for scan MOCKs
   name         String
+  brand        String?
   tracking     TrackingType @default(none)
   qtyAvailable Float        @default(0) // MOCK: stand-in for real-time OFS sellable stock
 
   replenishmentLines ReplenishmentRequestLine[]
   boxLines           ReceivingBoxLine[]
+  scanEvents         ReceivingScanEvent[]
 
   @@map("products")
 }
@@ -199,7 +201,7 @@ model ReceivingTO {
   store   Store                  @relation(fields: [storeId], references: [id])
   request ReplenishmentRequest?  @relation(fields: [requestId], references: [id])
   boxes   ReceivingBox[]
-  unexpectedLogs ReceivingUnexpectedLog[]
+  scanEvents ReceivingScanEvent[]
 
   @@index([storeId])
   @@index([state])
@@ -218,10 +220,14 @@ model ReceivingBox {
   toId    String
   boxCode String
   state   ReceivingBoxState @default(not_started)
+  // Incremented each time Recount reopens this box; stamped onto every
+  // ReceivingScanEvent so the scan log can show which pass a scan
+  // belongs to (matches the WMS export's Recount_ID column).
+  recountGeneration Int     @default(1)
 
   to    ReceivingTO        @relation(fields: [toId], references: [id], onDelete: Cascade)
   lines ReceivingBoxLine[]
-  unexpectedLogs ReceivingUnexpectedLog[]
+  scanEvents ReceivingScanEvent[]
 
   @@index([toId])
   @@map("receiving_boxes")
@@ -245,15 +251,33 @@ model ReceivingBoxLine {
   lotSerial         String?
   expectedQty       Float
   scannedQty        Float              @default(0)
-  discrepancyReason DiscrepancyReason?
   expiryDate        DateTime?
 
-  box         ReceivingBox          @relation(fields: [boxId], references: [id], onDelete: Cascade)
-  product     Product               @relation(fields: [productId], references: [id])
+  box         ReceivingBox                @relation(fields: [boxId], references: [id], onDelete: Cascade)
+  product     Product                     @relation(fields: [productId], references: [id])
   corrections ReceivingCorrection[]
+  discrepancySplits ReceivingDiscrepancySplit[]
 
   @@index([boxId])
   @@map("receiving_box_lines")
+}
+
+// A discrepant line's gap (expectedQty - scannedQty) can have more than one
+// root cause -- e.g. expected 100, scanned 80: 10 missing + 10 damaged, not
+// one reason for the whole shortage. Finish Box requires these to sum to
+// exactly the line's gap before it will allow completion (see
+// lib/receiving.ts finishBox).
+model ReceivingDiscrepancySplit {
+  id        String            @id @default(cuid())
+  boxLineId String
+  reason    DiscrepancyReason
+  qty       Float
+  createdAt DateTime          @default(now())
+
+  boxLine ReceivingBoxLine @relation(fields: [boxLineId], references: [id], onDelete: Cascade)
+
+  @@index([boxLineId])
+  @@map("receiving_discrepancy_splits")
 }
 
 // Append-only audit trail for recount adjustments. Application code must
@@ -276,20 +300,37 @@ model ReceivingCorrection {
   @@map("receiving_corrections")
 }
 
-// A scanned barcode that does not match any expected product in the box.
-// Logged rather than silently dropped, per spec.
-model ReceivingUnexpectedLog {
-  id         String   @id @default(cuid())
-  toId       String
-  boxId      String
-  barcode    String
-  scannedById String
-  scannedAt  DateTime @default(now())
+enum ScanResult {
+  ok
+  unexpected
+  already_complete
+}
 
-  to         ReceivingTO  @relation(fields: [toId], references: [id], onDelete: Cascade)
-  box        ReceivingBox @relation(fields: [boxId], references: [id], onDelete: Cascade)
-  scannedBy  User         @relation(fields: [scannedById], references: [id])
+// One row per scan attempt -- success, unexpected item, or already at
+// expected quantity -- never silently dropped. Matches the WMS scan log
+// export format (TO_Number, Box, Item_No, SKU_Name, Brand_Name,
+// Expiry_Date, Barcode, Scan_Time, Emp_ID, Result, Recount_ID, Note); see
+// getScanLog in lib/receiving-reports.ts for the export shape.
+model ReceivingScanEvent {
+  id                String     @id @default(cuid())
+  toId              String
+  boxId             String
+  // Null when the barcode didn't resolve to a product at all (still
+  // logged as `unexpected`, never dropped).
+  productId         String?
+  barcode           String
+  result            ScanResult
+  note              String?
+  recountGeneration Int
+  scannedById       String
+  scannedAt         DateTime   @default(now())
+
+  to        ReceivingTO  @relation(fields: [toId], references: [id], onDelete: Cascade)
+  box       ReceivingBox @relation(fields: [boxId], references: [id], onDelete: Cascade)
+  product   Product?     @relation(fields: [productId], references: [id])
+  scannedBy User         @relation(fields: [scannedById], references: [id])
 
   @@index([boxId])
-  @@map("receiving_unexpected_logs")
+  @@index([toId])
+  @@map("receiving_scan_events")
 }

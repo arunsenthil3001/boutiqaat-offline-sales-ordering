@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -12,14 +13,20 @@ import { prisma } from "@/lib/prisma";
  * row exists for them. This is a hard filter (never a soft warning): callers
  * are expected to use the result as an allow-list in every query/domain,
  * and to 403 on any attempt to read/write a store outside it.
+ *
+ * Wrapped in React's cache() because it's routinely called multiple times
+ * per request (once directly by a page for a store filter dropdown, again
+ * inside listReplenishmentRequests/listReceivingTOs, again inside
+ * assertStoreAccess) -- on serverless Postgres each of those round-trips is
+ * real latency, so deduping to one query per request matters.
  */
-export async function getAllowedStoreIds(userId: string): Promise<string[]> {
+export const getAllowedStoreIds = cache(async (userId: string): Promise<string[]> => {
   const grants = await prisma.storeAccess.findMany({
     where: { userId, active: true },
     select: { storeId: true },
   });
   return grants.map((g) => g.storeId);
-}
+});
 
 export class StoreAccessDeniedError extends Error {
   constructor(storeId: string) {

@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { computeToSummary, getReceivingTO } from "@/lib/receiving";
 import Breadcrumbs from "@/components/Breadcrumbs";
+import ReceivingReports from "@/components/receiving/ReceivingReports";
 
 const BOX_STATE_COLORS: Record<string, string> = {
   not_started: "bg-zinc-100 text-zinc-700",
@@ -74,6 +75,8 @@ export default async function ReceivingToPage({ params }: { params: Promise<{ id
           </tbody>
         </table>
       </div>
+
+      <ReceivingReports toId={to.id} />
     </main>
   );
 }

@@ -9,7 +9,6 @@ type Line = {
   id: string;
   requestedQty: number;
   confirmedQty: number;
-  priorityWeight: "offline_only" | "combined";
   product: { id: string; sku: string; name: string };
 };
 type ReceivingTo = { id: string; name: string };
@@ -44,7 +43,6 @@ export default function RequestDetail({
 
   const [productId, setProductId] = useState(products[0]?.id ?? "");
   const [requestedQty, setRequestedQty] = useState(1);
-  const [priorityWeight, setPriorityWeight] = useState<"offline_only" | "combined">("combined");
 
   const isDraft = request.state === "draft";
   const isSubmitted = request.state === "submitted";
@@ -56,7 +54,7 @@ export default function RequestDetail({
       const res = await fetch(`/api/replenishment/${request.id}/lines`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ productId, requestedQty: Number(requestedQty), priorityWeight }),
+        body: JSON.stringify({ productId, requestedQty: Number(requestedQty) }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -147,9 +145,9 @@ export default function RequestDetail({
       {isSubmitted && (
         <div className="mt-6 rounded-lg border border-blue-200 bg-blue-50 p-4">
           <p className="text-sm text-blue-900">
-            Awaiting OFS confirmation email. Once received, upload the WMS-provided excel (columns:{" "}
-            <code>sku</code>, <code>lot_serial</code> -- one row per confirmed unit) to confirm this request and
-            generate the receiving shipment.
+            Awaiting OFS confirmation email. Once received, upload the WMS confirmation excel (columns: Item No,
+            Barcode, QTY, Box, Transfer Order No, Expiry Date) to confirm this request and generate the receiving
+            shipment(s).
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <input ref={fileInputRef} type="file" accept=".xlsx,.xls,.csv" className="text-sm text-zinc-900" />
@@ -188,7 +186,6 @@ export default function RequestDetail({
           <thead className="bg-zinc-50 text-left text-xs uppercase text-zinc-500">
             <tr>
               <th className="px-4 py-2">Product</th>
-              <th className="px-4 py-2">Priority</th>
               <th className="px-4 py-2 text-right">Requested Qty</th>
               <th className="px-4 py-2 text-right">Confirmed Qty</th>
               {isDraft && <th className="px-4 py-2" />}
@@ -202,7 +199,6 @@ export default function RequestDetail({
                   <td className="px-4 py-2">
                     {line.product.name} <span className="text-zinc-400">({line.product.sku})</span>
                   </td>
-                  <td className="px-4 py-2">{line.priorityWeight}</td>
                   <td className="px-4 py-2 text-right">{line.requestedQty}</td>
                   <td className="px-4 py-2 text-right">
                     <span className={gap > 0 ? "font-medium text-amber-600" : ""}>{line.confirmedQty}</span>
@@ -226,7 +222,7 @@ export default function RequestDetail({
             })}
             {request.lines.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-zinc-500">
+                <td colSpan={4} className="px-4 py-6 text-center text-zinc-500">
                   No lines yet.
                 </td>
               </tr>
@@ -260,17 +256,6 @@ export default function RequestDetail({
               onChange={(e) => setRequestedQty(Number(e.target.value))}
               className="mt-1 w-24 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
             />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-zinc-500">Priority</label>
-            <select
-              value={priorityWeight}
-              onChange={(e) => setPriorityWeight(e.target.value as "offline_only" | "combined")}
-              className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
-            >
-              <option value="combined">combined</option>
-              <option value="offline_only">offline_only</option>
-            </select>
           </div>
           <button
             onClick={addLine}

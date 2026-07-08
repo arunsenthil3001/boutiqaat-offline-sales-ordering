@@ -11,6 +11,7 @@ export type ConfirmedUnitRow = {
   box: string;
   transferOrderNo: string;
   expiryDate: Date | null;
+  brand: string | null;
 };
 
 /** Normalizes a header cell to match regardless of casing/spacing/underscores
@@ -25,6 +26,7 @@ const QTY_HEADERS = new Set(["qty", "quantity"]);
 const BOX_HEADERS = new Set(["box"]);
 const TRANSFER_ORDER_HEADERS = new Set(["transferorderno", "transferorder", "tonumber", "to"]);
 const EXPIRY_HEADERS = new Set(["expirydate", "expiry"]);
+const BRAND_HEADERS = new Set(["brand"]);
 
 /**
  * Parses the WMS confirmation excel (real format, e.g. "KT TO Test"
@@ -57,6 +59,7 @@ export function parseConfirmedUnitsExcel(buffer: ArrayBuffer): ConfirmedUnitRow[
   const boxKey = find(BOX_HEADERS);
   const transferOrderKey = find(TRANSFER_ORDER_HEADERS);
   const expiryKey = find(EXPIRY_HEADERS);
+  const brandKey = find(BRAND_HEADERS);
 
   if (!skuKey) throw new ValidationError('The uploaded file is missing an "Item No" (SKU) column');
   if (!qtyKey) throw new ValidationError('The uploaded file is missing a "QTY" column');
@@ -88,7 +91,18 @@ export function parseConfirmedUnitsExcel(buffer: ArrayBuffer): ConfirmedUnitRow[
     const barcodeRaw = barcodeKey ? String(row[barcodeKey] ?? "").trim() : "";
     const expiryRaw = expiryKey ? row[expiryKey] : undefined;
     const expiryDate = expiryRaw instanceof Date ? expiryRaw : null;
+    const brandRaw = brandKey ? String(row[brandKey] ?? "").trim() : "";
 
-    return { sku, barcode: barcodeRaw || null, qty, box, transferOrderNo, expiryDate };
+    return { sku, barcode: barcodeRaw || null, qty, box, transferOrderNo, expiryDate, brand: brandRaw || null };
   });
+}
+
+/** Builds a downloadable .xlsx file from an array of plain row objects --
+ * used for the Scan Log / Validation Summary / TO Report exports, whose
+ * column order must match the WMS format exactly. */
+export function buildXlsxBuffer(rows: Record<string, unknown>[], sheetName = "Sheet1"): Buffer {
+  const sheet = XLSX.utils.json_to_sheet(rows);
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, sheetName);
+  return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }

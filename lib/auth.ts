@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import bcrypt from "bcryptjs";
@@ -58,11 +59,16 @@ async function getSessionUserId(): Promise<string | null> {
   }
 }
 
-export async function getCurrentUser(): Promise<User | null> {
+// React's cache() dedupes calls within a single request: NavBar (root
+// layout, every page) and each page's own getCurrentUser() call were each
+// issuing a separate DB round-trip for the identical lookup -- on Neon's
+// serverless connection latency that alone was multiple seconds of the
+// "10 second page load" complaint.
+export const getCurrentUser = cache(async (): Promise<User | null> => {
   const userId = await getSessionUserId();
   if (!userId) return null;
   return prisma.user.findUnique({ where: { id: userId } });
-}
+});
 
 export async function requireCurrentUser(): Promise<User> {
   const user = await getCurrentUser();

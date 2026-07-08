@@ -75,22 +75,22 @@ export async function seedDemoData(prisma: PrismaClient) {
     prisma.product.upsert({
       where: { sku: "SKU-SHOE-001" },
       update: {},
-      create: { sku: "SKU-SHOE-001", name: "Running Shoe - Black 42", tracking: "none", qtyAvailable: 15 },
+      create: { sku: "SKU-SHOE-001", name: "Running Shoe - Black 42", brand: "Northline", tracking: "none", qtyAvailable: 15 },
     }),
     prisma.product.upsert({
       where: { sku: "SKU-SHIRT-002" },
       update: {},
-      create: { sku: "SKU-SHIRT-002", name: "Cotton T-Shirt - M", tracking: "none", qtyAvailable: 40 },
+      create: { sku: "SKU-SHIRT-002", name: "Cotton T-Shirt - M", brand: "Basicwear", tracking: "none", qtyAvailable: 40 },
     }),
     prisma.product.upsert({
       where: { sku: "SKU-WATCH-003" },
       update: {},
-      create: { sku: "SKU-WATCH-003", name: "Smart Watch", tracking: "serial", qtyAvailable: 5 },
+      create: { sku: "SKU-WATCH-003", name: "Smart Watch", brand: "Chronotech", tracking: "serial", qtyAvailable: 5 },
     }),
     prisma.product.upsert({
       where: { sku: "SKU-PERFUME-004" },
       update: {},
-      create: { sku: "SKU-PERFUME-004", name: "Perfume 100ml", tracking: "lot", qtyAvailable: 8 },
+      create: { sku: "SKU-PERFUME-004", name: "Perfume 100ml", brand: "Maison Aroma", tracking: "lot", qtyAvailable: 8 },
     }),
   ]);
 
@@ -171,7 +171,6 @@ export async function seedDemoData(prisma: PrismaClient) {
                     productId: shoe.id,
                     expectedQty: 5,
                     scannedQty: 4,
-                    discrepancyReason: "damaged",
                   },
                 ],
               },
@@ -190,6 +189,10 @@ export async function seedDemoData(prisma: PrismaClient) {
         reason: "miscount",
         correctedById: hawallyUser.id,
       },
+    });
+    // The 1-unit shortage (expected 5, scanned 4) was classified as damaged.
+    await prisma.receivingDiscrepancySplit.create({
+      data: { boxLineId: boxLine.id, reason: "damaged", qty: 1 },
     });
   }
 

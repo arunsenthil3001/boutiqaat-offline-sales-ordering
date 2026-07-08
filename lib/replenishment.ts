@@ -144,6 +144,7 @@ export async function confirmReplenishmentRequestWithExcel(
   const skus = [...new Set(rows.map((r) => r.sku))];
   const products = await prisma.product.findMany({ where: { sku: { in: skus } } });
   const productBySku = new Map(products.map((p) => [p.sku, p]));
+  const productById = new Map(products.map((p) => [p.id, p]));
 
   const unknownSkus = skus.filter((sku) => !productBySku.has(sku));
   if (unknownSkus.length > 0) {
@@ -166,9 +167,13 @@ export async function confirmReplenishmentRequestWithExcel(
   }
 
   const qtyByProductId = new Map<string, number>();
+  const brandByProductId = new Map<string, string>();
   for (const row of rows) {
     const product = productBySku.get(row.sku)!;
     qtyByProductId.set(product.id, (qtyByProductId.get(product.id) ?? 0) + row.qty);
+    if (row.brand && !brandByProductId.has(product.id)) {
+      brandByProductId.set(product.id, row.brand);
+    }
   }
 
   // transferOrderNo -> box -> (productId::barcode) -> expected line
@@ -202,6 +207,14 @@ export async function confirmReplenishmentRequestWithExcel(
   }
 
   return prisma.$transaction(async (tx) => {
+    // Backfill brand from the confirmation excel -- it's the only place
+    // this system currently learns it, and every report format needs it.
+    for (const [productId, brand] of brandByProductId) {
+      if (!productById.get(productId)?.brand) {
+        await tx.product.update({ where: { id: productId }, data: { brand } });
+      }
+    }
+
     for (const line of request.lines) {
       await tx.replenishmentRequestLine.update({
         where: { id: line.id },

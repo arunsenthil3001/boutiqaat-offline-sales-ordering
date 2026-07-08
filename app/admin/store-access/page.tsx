@@ -9,12 +9,11 @@ export default async function StoreAccessAdminPage() {
   if (!user) redirect("/login");
   if (!user.isSuperuser) redirect("/");
 
-  const grants = await listStoreAccessGrants(user.id);
-  const users = await prisma.user.findMany({
-    select: { id: true, name: true, email: true },
-    orderBy: { name: "asc" },
-  });
-  const stores = await prisma.store.findMany({ orderBy: { name: "asc" } });
+  const [grants, users, stores] = await Promise.all([
+    listStoreAccessGrants(user.id),
+    prisma.user.findMany({ select: { id: true, name: true, email: true }, orderBy: { name: "asc" } }),
+    prisma.store.findMany({ orderBy: { name: "asc" } }),
+  ]);
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">

@@ -1,10 +1,9 @@
 "use client";
 
 import { useState, Suspense } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
 function LoginForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -26,8 +25,14 @@ function LoginForm() {
         setError(body.error ?? "Login failed");
         return;
       }
-      router.push(searchParams.get("next") || "/");
-      router.refresh();
+      // Hard navigation rather than router.push + router.refresh: the two
+      // together can race under the App Router (refresh re-rendering the
+      // still-current /login route before the push's navigation lands),
+      // which was leaving the login form on screen after a successful
+      // login until an unrelated link click forced a real navigation.
+      // A full navigation guarantees the destination is requested fresh
+      // with the new session cookie.
+      window.location.href = searchParams.get("next") || "/";
     } finally {
       setLoading(false);
     }

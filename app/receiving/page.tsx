@@ -17,9 +17,11 @@ export default async function ReceivingListPage({
 
   const { store, state } = await searchParams;
   const allowedStoreIds = await getAllowedStoreIds(user.id);
-  const stores = await prisma.store.findMany({ where: { id: { in: allowedStoreIds } }, orderBy: { name: "asc" } });
   const states = state ? (state.split(",") as ReceivingToState[]) : undefined;
-  const tos = await listReceivingTOs(user.id, { storeId: store || undefined, states });
+  const [stores, tos] = await Promise.all([
+    prisma.store.findMany({ where: { id: { in: allowedStoreIds } }, orderBy: { name: "asc" } }),
+    listReceivingTOs(user.id, { storeId: store || undefined, states }),
+  ]);
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">

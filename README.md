@@ -4,14 +4,22 @@ A standalone Next.js prototype (no Odoo) implementing two store operations
 workflows, built to deploy on Vercel with a hosted Postgres database:
 
 - **Module 1 — Store Replenishment Request (PO)**: draft a request (store
-  ops only ever sets `requestedQty`), **Submit** it, then **Confirm** it by
-  uploading the WMS-provided excel of confirmed units (one row per unit:
-  `sku` + `lot_serial`) once OFS's confirmation email arrives. Confirming
-  auto-creates the matching receiving shipment.
+  ops only ever sets `requestedQty` — priority is a brand-level backend
+  concern, not something store ops sets), **Submit** it, then **Confirm**
+  it by uploading the WMS confirmation excel (see format below) once OFS's
+  confirmation email arrives. Confirming auto-creates the matching
+  receiving shipment(s).
 - **Module 2 — Store Receiving (GRN)**: scan a single barcode per item —
   expected lot/serial is already known (carried forward from the
-  replenishment confirmation), so there's nothing to type in — reconcile
-  discrepancies, and recount with a full audit trail.
+  replenishment confirmation), so there's nothing to type in. A discrepant
+  line's gap can be split across multiple reasons with their own
+  quantities (e.g. expected 100/scanned 80 → 10 missing + 10 damaged, not
+  one reason for the whole shortfall) before Finish Box will allow
+  completion. Recount reopens a box for correction with a full audit
+  trail. Every scan attempt (matched, unexpected, or already-complete) is
+  logged; a TO's Scan Log, Validation Summary, and TO Report are viewable
+  in-app and downloadable as `.xlsx`, matching the WMS's own export
+  formats exactly.
 - **Module 3 — Access Control (store scoping)**: every store dropdown/list
   in Modules 1 and 2 is hard-filtered to the stores a user has an active,
   ticket-authorized grant for.
@@ -73,11 +81,13 @@ npm test
 
 Runs against the same `DATABASE_URL` as the dev server (integration tests,
 not mocked Prisma) — covers store scoping, the submit/confirm-via-excel
-flow (confirmedQty derived from matching rows, rejection of missing/unknown
-SKUs, auto-created TO with box lines grouped by product+lot_serial), the
-scan-flow guards (unexpected item, over-scan, multiple lot/serial lines per
-product), the discrepancy-reason gate on Finish Box, and the recount →
-append-only correction flow.
+flow (confirmedQty = sum of QTY per SKU, rejection of missing/unknown SKUs,
+multi-TO/multi-box auto-creation grouped by Transfer Order No → Box →
+product+barcode), the scan-flow guards (unexpected item, over-scan,
+multiple lot/serial lines per product, every attempt logged), the
+multi-reason discrepancy split gate on Finish Box, and the recount →
+append-only correction flow (including that adjusting a line's quantity
+clears its now-stale discrepancy splits).
 
 ## Deploying to Vercel
 
@@ -118,11 +128,31 @@ boxes, then by (SKU, `Barcode`) into box lines. Receiving's scan flow
 matches a scanned value against a line's expected `Barcode` first, falling
 back to a bare SKU match.
 
+## Receiving reports
+
+On a TO's detail page, three tabs mirror the WMS's own export formats
+exactly (same column names/order), each with an "Export .xlsx" download:
+
+- **Scan Log** — every scan attempt (`Result`: OK / unexpected item /
+  already at expected qty), tagged with `Recount_ID` (the box's recount
+  generation) so you can tell which pass a scan belongs to.
+- **Validation Summary** — per line, `Warehouse_Confirmed_QTYs` (expected)
+  vs. `KT_Confirmed_QTYs` (scanned), `Difference`, `Line_Status`
+  (Full Qty/Shortage/Excess), `Box_Status`, and `Expiry_Status` (Expired /
+  Below 3 Months / OK) computed against the current date.
+- **TO Report** — the same as Validation Summary minus `Expiry_Status`,
+  intended as the final closing report once the whole TO is done (though
+  it's viewable at any time, not gated on completion).
+
 ## Known simplifications vs. the real system
 
 - **Barcode = SKU for non-lot items.** Where the confirmation excel has no
   `Barcode` value for a line, the scan flow falls back to matching
   `Product.sku` directly rather than a real GTIN/barcode lookup.
+- **Scan Log's `Expiry_Date` column is always blank.** A scan event
+  references a product, not a specific box line, so when a product has
+  multiple lines with different expiry dates (e.g. two different lots)
+  there's no single correct value to show without ambiguity.
 - **Auth is intentionally minimal** — a signed cookie, no SSO/OAuth,
   suitable for this prototype only.
 

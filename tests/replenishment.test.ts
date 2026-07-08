@@ -65,8 +65,8 @@ describe("Module 1: replenishment requests", () => {
 
     // A lot-tracked line: one row, QTY=3 (not three separate rows).
     const { request: confirmed } = await confirmReplenishmentRequestWithExcel(user.id, request.id, [
-      { sku: shirt.sku, barcode: null, qty: 3, box: "BOX_001", transferOrderNo: to, expiryDate: null },
-      { sku: watch.sku, barcode: `${watch.sku}_SN-1`, qty: 2, box: "BOX_001", transferOrderNo: to, expiryDate: null },
+      { sku: shirt.sku, barcode: null, qty: 3, box: "BOX_001", transferOrderNo: to, expiryDate: null, brand: null },
+      { sku: watch.sku, barcode: `${watch.sku}_SN-1`, qty: 2, box: "BOX_001", transferOrderNo: to, expiryDate: null, brand: null },
     ]);
 
     expect(confirmed.state).toBe("confirmed");
@@ -86,8 +86,8 @@ describe("Module 1: replenishment requests", () => {
     const request = await draftWithLines(user, store, [{ productId: watch.id, requestedQty: 2 }]);
     await submitReplenishmentRequest(user.id, request.id);
     const { tos } = await confirmReplenishmentRequestWithExcel(user.id, request.id, [
-      { sku: watch.sku, barcode: `${watch.sku}_SN-1`, qty: 1, box: "BOX_001", transferOrderNo: to, expiryDate: null },
-      { sku: watch.sku, barcode: `${watch.sku}_SN-2`, qty: 1, box: "BOX_001", transferOrderNo: to, expiryDate: null },
+      { sku: watch.sku, barcode: `${watch.sku}_SN-1`, qty: 1, box: "BOX_001", transferOrderNo: to, expiryDate: null, brand: null },
+      { sku: watch.sku, barcode: `${watch.sku}_SN-2`, qty: 1, box: "BOX_001", transferOrderNo: to, expiryDate: null, brand: null },
     ]);
 
     expect(tos).toHaveLength(1);
@@ -119,9 +119,9 @@ describe("Module 1: replenishment requests", () => {
     const request = await draftWithLines(user, store, [{ productId: product.id, requestedQty: 10 }]);
     await submitReplenishmentRequest(user.id, request.id);
     const { tos } = await confirmReplenishmentRequestWithExcel(user.id, request.id, [
-      { sku: product.sku, barcode: null, qty: 3, box: "BOX_001", transferOrderNo: toA, expiryDate: null },
-      { sku: product.sku, barcode: null, qty: 4, box: "BOX_002", transferOrderNo: toA, expiryDate: null },
-      { sku: product.sku, barcode: null, qty: 3, box: "BOX_001", transferOrderNo: toB, expiryDate: null },
+      { sku: product.sku, barcode: null, qty: 3, box: "BOX_001", transferOrderNo: toA, expiryDate: null, brand: null },
+      { sku: product.sku, barcode: null, qty: 4, box: "BOX_002", transferOrderNo: toA, expiryDate: null, brand: null },
+      { sku: product.sku, barcode: null, qty: 3, box: "BOX_001", transferOrderNo: toB, expiryDate: null, brand: null },
     ]);
 
     expect(tos).toHaveLength(2);
@@ -144,7 +144,7 @@ describe("Module 1: replenishment requests", () => {
     const request = await draftWithLines(user, store, [{ productId: product.id, requestedQty: 1 }]);
     await submitReplenishmentRequest(user.id, request.id);
     const { tos } = await confirmReplenishmentRequestWithExcel(user.id, request.id, [
-      { sku: product.sku, barcode: null, qty: 1, box: "BOX_001", transferOrderNo: to, expiryDate: expiry },
+      { sku: product.sku, barcode: null, qty: 1, box: "BOX_001", transferOrderNo: to, expiryDate: expiry, brand: null },
     ]);
 
     const created = await prisma.receivingTO.findUnique({
@@ -170,7 +170,7 @@ describe("Module 1: replenishment requests", () => {
 
     await expect(
       confirmReplenishmentRequestWithExcel(user.id, request.id, [
-        { sku: shirt.sku, barcode: null, qty: 5, box: "BOX_001", transferOrderNo: to, expiryDate: null },
+        { sku: shirt.sku, barcode: null, qty: 5, box: "BOX_001", transferOrderNo: to, expiryDate: null, brand: null },
       ])
     ).rejects.toBeInstanceOf(ValidationError);
   });
@@ -187,7 +187,7 @@ describe("Module 1: replenishment requests", () => {
 
     await expect(
       confirmReplenishmentRequestWithExcel(user.id, request.id, [
-        { sku: "SKU-DOES-NOT-EXIST", barcode: null, qty: 1, box: "BOX_001", transferOrderNo: to, expiryDate: null },
+        { sku: "SKU-DOES-NOT-EXIST", barcode: null, qty: 1, box: "BOX_001", transferOrderNo: to, expiryDate: null, brand: null },
       ])
     ).rejects.toBeInstanceOf(ValidationError);
   });
