@@ -70,7 +70,7 @@ export default function StoreAccessManager({
       <div className="flex flex-wrap items-end gap-3 rounded-lg border border-zinc-200 bg-white p-4">
         <div>
           <label className="block text-xs font-medium text-zinc-500">User</label>
-          <select value={userId} onChange={(e) => setUserId(e.target.value)} className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm">
+          <select value={userId} onChange={(e) => setUserId(e.target.value)} className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900">
             {users.map((u) => (
               <option key={u.id} value={u.id}>
                 {u.name} ({u.email})
@@ -80,7 +80,7 @@ export default function StoreAccessManager({
         </div>
         <div>
           <label className="block text-xs font-medium text-zinc-500">Store</label>
-          <select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm">
+          <select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900">
             {stores.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -94,7 +94,7 @@ export default function StoreAccessManager({
             value={ticketReference}
             onChange={(e) => setTicketReference(e.target.value)}
             placeholder="TICKET-1234"
-            className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm"
+            className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
           />
         </div>
         <button
@@ -109,7 +109,7 @@ export default function StoreAccessManager({
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
 
       <div className="mt-6 overflow-hidden rounded-lg border border-zinc-200 bg-white">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm text-zinc-900">
           <thead className="bg-zinc-50 text-left text-xs uppercase text-zinc-500">
             <tr>
               <th className="px-4 py-2">User</th>

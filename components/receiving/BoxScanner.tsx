@@ -143,7 +143,7 @@ export default function BoxScanner({ box }: { box: Box }) {
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-zinc-200 bg-white p-4">
-        <h1 className="text-xl font-semibold">{box.boxCode}</h1>
+        <h1 className="text-xl font-semibold text-zinc-900">{box.boxCode}</h1>
         <div className="flex items-center gap-3">
           <span className={`rounded px-2 py-1 text-xs font-medium ${BOX_STATE_COLORS[box.state]}`}>
             {box.state.replace(/_/g, " ")}
@@ -179,7 +179,7 @@ export default function BoxScanner({ box }: { box: Box }) {
               autoFocus
               value={barcode}
               onChange={(e) => setBarcode(e.target.value)}
-              className="mt-1 w-48 rounded border border-zinc-300 px-2 py-1 text-sm"
+              className="mt-1 w-48 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
               placeholder="Scan or type SKU"
             />
           </div>
@@ -188,7 +188,7 @@ export default function BoxScanner({ box }: { box: Box }) {
             <input
               value={lotSerial}
               onChange={(e) => setLotSerial(e.target.value)}
-              className="mt-1 w-48 rounded border border-zinc-300 px-2 py-1 text-sm"
+              className="mt-1 w-48 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
             />
           </div>
           <button
@@ -202,7 +202,7 @@ export default function BoxScanner({ box }: { box: Box }) {
       )}
 
       <div className="mt-6 overflow-hidden rounded-lg border border-zinc-200 bg-white">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm text-zinc-900">
           <thead className="bg-zinc-50 text-left text-xs uppercase text-zinc-500">
             <tr>
               <th className="px-4 py-2">Product</th>
@@ -276,7 +276,7 @@ export default function BoxScanner({ box }: { box: Box }) {
                               min={0}
                               value={adjustQty}
                               onChange={(e) => setAdjustQty(Number(e.target.value))}
-                              className="mt-1 w-24 rounded border border-zinc-300 px-2 py-1 text-sm"
+                              className="mt-1 w-24 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
                             />
                           </div>
                           <div>
@@ -284,7 +284,7 @@ export default function BoxScanner({ box }: { box: Box }) {
                             <select
                               value={adjustReason}
                               onChange={(e) => setAdjustReason(e.target.value as DiscrepancyReason)}
-                              className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm"
+                              className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
                             >
                               {REASONS.map((r) => (
                                 <option key={r} value={r}>

@@ -23,7 +23,7 @@ export default async function ReceivingListPage({
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">
-      <h1 className="text-2xl font-semibold">Receiving</h1>
+      <h1 className="text-2xl font-semibold text-zinc-900">Receiving</h1>
       <p className="mt-1 text-sm text-zinc-600">Shipments (TOs) awaiting receiving, scoped to your assigned stores.</p>
 
       <div className="mt-6">
@@ -31,7 +31,7 @@ export default async function ReceivingListPage({
       </div>
 
       <div className="mt-6 overflow-hidden rounded-lg border border-zinc-200 bg-white">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm text-zinc-900">
           <thead className="bg-zinc-50 text-left text-xs uppercase text-zinc-500">
             <tr>
               <th className="px-4 py-2">Name</th>

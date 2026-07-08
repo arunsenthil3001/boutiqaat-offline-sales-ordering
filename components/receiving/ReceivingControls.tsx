@@ -22,7 +22,7 @@ export default function ReceivingControls({ stores }: { stores: Store[] }) {
         <select
           defaultValue={searchParams.get("store") ?? ""}
           onChange={(e) => updateFilter("store", e.target.value)}
-          className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm"
+          className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
         >
           <option value="">All my stores</option>
           {stores.map((s) => (
@@ -37,7 +37,7 @@ export default function ReceivingControls({ stores }: { stores: Store[] }) {
         <select
           defaultValue={searchParams.get("state") ?? ""}
           onChange={(e) => updateFilter("state", e.target.value)}
-          className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm"
+          className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
         >
           <option value="">Waiting for receiving (default)</option>
           <option value="shipped,partially_received,completed,completed_with_discrepancy">All</option>

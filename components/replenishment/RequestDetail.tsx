@@ -94,7 +94,7 @@ export default function RequestDetail({
     <div>
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-zinc-200 bg-white p-4">
         <div>
-          <h1 className="text-xl font-semibold">{request.name}</h1>
+          <h1 className="text-xl font-semibold text-zinc-900">{request.name}</h1>
           <p className="text-sm text-zinc-600">{request.store.name}</p>
         </div>
         <div className="flex items-center gap-3">
@@ -116,7 +116,7 @@ export default function RequestDetail({
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
 
       <div className="mt-6 overflow-hidden rounded-lg border border-zinc-200 bg-white">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm text-zinc-900">
           <thead className="bg-zinc-50 text-left text-xs uppercase text-zinc-500">
             <tr>
               <th className="px-4 py-2">Product</th>
@@ -174,7 +174,7 @@ export default function RequestDetail({
             <select
               value={productId}
               onChange={(e) => setProductId(e.target.value)}
-              className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm"
+              className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
             >
               {products.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -190,7 +190,7 @@ export default function RequestDetail({
               min={1}
               value={requestedQty}
               onChange={(e) => setRequestedQty(Number(e.target.value))}
-              className="mt-1 w-24 rounded border border-zinc-300 px-2 py-1 text-sm"
+              className="mt-1 w-24 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
             />
           </div>
           <div>
@@ -198,7 +198,7 @@ export default function RequestDetail({
             <select
               value={priorityWeight}
               onChange={(e) => setPriorityWeight(e.target.value as "offline_only" | "combined")}
-              className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm"
+              className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
             >
               <option value="combined">combined</option>
               <option value="offline_only">offline_only</option>

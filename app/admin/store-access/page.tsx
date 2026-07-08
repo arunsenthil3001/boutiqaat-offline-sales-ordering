@@ -18,7 +18,7 @@ export default async function StoreAccessAdminPage() {
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">
-      <h1 className="text-2xl font-semibold">Store Access</h1>
+      <h1 className="text-2xl font-semibold text-zinc-900">Store Access</h1>
       <p className="mt-1 text-sm text-zinc-600">
         Ticket-driven store access grants (Module 3). Revoking sets a grant inactive rather than deleting it, so the
         authorization history stays auditable.

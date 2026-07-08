@@ -13,7 +13,7 @@ export default async function Home() {
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">
-      <h1 className="text-2xl font-semibold">Welcome, {user.name}</h1>
+      <h1 className="text-2xl font-semibold text-zinc-900">Welcome, {user.name}</h1>
       <p className="mt-1 text-sm text-zinc-600">
         You have access to {stores.length} store{stores.length === 1 ? "" : "s"}:{" "}
         {stores.length > 0 ? stores.map((s) => s.name).join(", ") : "none (contact an admin for a ticket-authorized grant)"}
@@ -24,7 +24,7 @@ export default async function Home() {
           href="/replenishment"
           className="rounded-lg border border-zinc-200 bg-white p-6 shadow-sm hover:border-zinc-400"
         >
-          <h2 className="text-lg font-medium">Replenishment Requests</h2>
+          <h2 className="text-lg font-medium text-zinc-900">Replenishment Requests</h2>
           <p className="mt-1 text-sm text-zinc-600">
             Create and confirm store replenishment requests (PO).
           </p>
@@ -33,7 +33,7 @@ export default async function Home() {
           href="/receiving"
           className="rounded-lg border border-zinc-200 bg-white p-6 shadow-sm hover:border-zinc-400"
         >
-          <h2 className="text-lg font-medium">Receiving (GRN)</h2>
+          <h2 className="text-lg font-medium text-zinc-900">Receiving (GRN)</h2>
           <p className="mt-1 text-sm text-zinc-600">
             Scan shipments into boxes and reconcile discrepancies.
           </p>

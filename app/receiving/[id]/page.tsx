@@ -30,7 +30,7 @@ export default async function ReceivingToPage({ params }: { params: Promise<{ id
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-zinc-200 bg-white p-4">
         <div>
-          <h1 className="text-xl font-semibold">{to.name}</h1>
+          <h1 className="text-xl font-semibold text-zinc-900">{to.name}</h1>
           <p className="text-sm text-zinc-600">{to.store.name}</p>
         </div>
         <span className={`rounded px-2 py-1 text-xs font-medium ${TO_STATE_COLORS[to.state]}`}>
@@ -45,7 +45,7 @@ export default async function ReceivingToPage({ params }: { params: Promise<{ id
       </div>
 
       <div className="mt-6 overflow-hidden rounded-lg border border-zinc-200 bg-white">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm text-zinc-900">
           <thead className="bg-zinc-50 text-left text-xs uppercase text-zinc-500">
             <tr>
               <th className="px-4 py-2">Box</th>
@@ -80,7 +80,7 @@ function SummaryCard({ label, value }: { label: string; value: number }) {
   return (
     <div className="rounded-lg border border-zinc-200 bg-white p-4">
       <p className="text-xs font-medium uppercase text-zinc-500">{label}</p>
-      <p className="mt-1 text-2xl font-semibold">{value}</p>
+      <p className="mt-1 text-2xl font-semibold text-zinc-900">{value}</p>
     </div>
   );
 }
