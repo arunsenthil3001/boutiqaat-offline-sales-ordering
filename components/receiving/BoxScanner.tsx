@@ -32,7 +32,6 @@ const BOX_STATE_COLORS: Record<string, string> = {
 export default function BoxScanner({ box }: { box: Box }) {
   const router = useRouter();
   const [barcode, setBarcode] = useState("");
-  const [lotSerial, setLotSerial] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adjusting, setAdjusting] = useState<string | null>(null); // lineId being adjusted
@@ -51,7 +50,7 @@ export default function BoxScanner({ box }: { box: Box }) {
       const res = await fetch(`/api/receiving/boxes/${box.id}/scan`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ barcode, lotSerial: lotSerial || undefined }),
+        body: JSON.stringify({ barcode }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -59,7 +58,6 @@ export default function BoxScanner({ box }: { box: Box }) {
         return;
       }
       setBarcode("");
-      setLotSerial("");
       router.refresh();
     } finally {
       setBusy(false);
@@ -179,16 +177,8 @@ export default function BoxScanner({ box }: { box: Box }) {
               autoFocus
               value={barcode}
               onChange={(e) => setBarcode(e.target.value)}
-              className="mt-1 w-48 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
+              className="mt-1 w-64 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
               placeholder="Scan or type SKU"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-zinc-500">Lot / Serial (if required)</label>
-            <input
-              value={lotSerial}
-              onChange={(e) => setLotSerial(e.target.value)}
-              className="mt-1 w-48 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
             />
           </div>
           <button
@@ -206,7 +196,7 @@ export default function BoxScanner({ box }: { box: Box }) {
           <thead className="bg-zinc-50 text-left text-xs uppercase text-zinc-500">
             <tr>
               <th className="px-4 py-2">Product</th>
-              <th className="px-4 py-2">Lot/Serial</th>
+              <th className="px-4 py-2">Lot/Serial (expected)</th>
               <th className="px-4 py-2 text-right">Expected</th>
               <th className="px-4 py-2 text-right">Scanned</th>
               <th className="px-4 py-2">Discrepancy Reason</th>

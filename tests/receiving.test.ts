@@ -11,7 +11,10 @@ import {
 import { ValidationError } from "@/lib/errors";
 import { makeProduct, makeStore, makeUser, grantAccess } from "./helpers";
 
-async function makeShippedTo(storeId: string, boxLines: { productId: string; expectedQty: number }[]) {
+async function makeShippedTo(
+  storeId: string,
+  boxLines: { productId: string; expectedQty: number; lotSerial?: string }[]
+) {
   return prisma.receivingTO.create({
     data: {
       name: `TEST-TO-${Date.now()}-${Math.random()}`,
@@ -56,16 +59,30 @@ describe("Module 2: receiving scan flow", () => {
     );
   });
 
-  it("requires a non-empty serial for serial-tracked products (MOCK Lot Moderator check)", async () => {
+  it("fills the first not-yet-complete line when a product has multiple lot/serial lines", async () => {
     const user = await makeUser();
     const store = await makeStore();
     await grantAccess(user.id, store.id);
     const product = await makeProduct({ tracking: "serial" });
-    const to = await makeShippedTo(store.id, [{ productId: product.id, expectedQty: 1 }]);
+    // Two box lines for the same product, one per expected serial (this is
+    // how confirmReplenishmentRequestWithExcel generates lines for
+    // serial-tracked products -- carried-forward expected lot/serial, not
+    // typed in during the scan).
+    const to = await makeShippedTo(store.id, [
+      { productId: product.id, expectedQty: 1, lotSerial: "SN-1" },
+      { productId: product.id, expectedQty: 1, lotSerial: "SN-2" },
+    ]);
     const box = to.boxes[0];
 
-    await expect(scanItem(user.id, box.id, product.sku)).rejects.toThrow(/serial/);
-    await expect(scanItem(user.id, box.id, product.sku, "SN-1")).resolves.toBeDefined();
+    const first = await scanItem(user.id, box.id, product.sku);
+    expect(first.scannedQty).toBe(1);
+    const second = await scanItem(user.id, box.id, product.sku);
+    expect(second.id).not.toBe(first.id); // the other line, now also filled
+    expect(second.scannedQty).toBe(1);
+
+    await expect(scanItem(user.id, box.id, product.sku)).rejects.toThrow(
+      "Already at expected quantity for this line."
+    );
   });
 
   it("blocks Finish Box until every discrepant line has a reason, then rolls up TO state", async () => {

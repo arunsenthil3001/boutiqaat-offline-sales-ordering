@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { getReplenishmentRequest } from "@/lib/replenishment";
 import { prisma } from "@/lib/prisma";
 import RequestDetail from "@/components/replenishment/RequestDetail";
+import Breadcrumbs from "@/components/Breadcrumbs";
 
 export default async function ReplenishmentDetailPage({
   params,
@@ -22,6 +23,9 @@ export default async function ReplenishmentDetailPage({
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">
+      <Breadcrumbs
+        items={[{ label: "Replenishment Requests", href: "/replenishment" }, { label: request.name }]}
+      />
       <RequestDetail
         request={{
           ...request,

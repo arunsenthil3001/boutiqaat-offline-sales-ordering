@@ -4,7 +4,6 @@ import { NotFoundError, ValidationError } from "@/lib/errors";
 import type {
   DiscrepancyReason,
   Prisma,
-  Product,
   ReceivingBoxLine,
   ReceivingToState,
 } from "@prisma/client";
@@ -66,34 +65,29 @@ async function getBoxWithAccessCheck(userId: string, boxId: string) {
 }
 
 /**
- * MOCK: replace with real-time call to WMS-owned Lot Moderator API.
- * For this prototype we only check that a non-empty lot/serial string was
- * scanned/entered.
- */
-async function _validateLotSerial(_product: Product, lotSerial: string | null | undefined): Promise<boolean> {
-  return typeof lotSerial === "string" && lotSerial.trim().length > 0;
-}
-
-/**
  * action_scan_item(): the core scan-flow used by the box receiving screen.
  * `barcode` is matched against Product.sku (MOCK: a real barcode scan would
  * hit a proper barcode/GTIN lookup, not a direct SKU match).
+ *
+ * There is no separate lot/serial entry here: expected lot/serial is
+ * already known per line, carried forward from the replenishment
+ * confirmation's WMS excel (see confirmReplenishmentRequestWithExcel in
+ * lib/replenishment.ts), which is also why a single product can have
+ * multiple box lines -- one per distinct lot/serial. A scan therefore
+ * fills the first not-yet-complete line for the matched product rather
+ * than assuming there is only one.
  */
-export async function scanItem(
-  userId: string,
-  boxId: string,
-  barcode: string,
-  lotSerial?: string | null
-) {
+export async function scanItem(userId: string, boxId: string, barcode: string) {
   const box = await getBoxWithAccessCheck(userId, boxId);
   if (box.state === "completed" || box.state === "completed_discrepancy") {
     throw new ValidationError("Box is already completed. Use Recount to reopen it before scanning.");
   }
 
   const product = await prisma.product.findUnique({ where: { sku: barcode } });
-  const matchingLine = product ? box.lines.find((l) => l.productId === product.id) : undefined;
+  const linesForProduct = product ? box.lines.filter((l) => l.productId === product.id) : [];
+  const matchingLine = linesForProduct.find((l) => l.scannedQty < l.expectedQty);
 
-  if (!product || !matchingLine) {
+  if (!product || linesForProduct.length === 0) {
     // Never silently drop an unexpected scan -- log it for follow-up.
     await prisma.receivingUnexpectedLog.create({
       data: { toId: box.toId, boxId, barcode, scannedById: userId },
@@ -101,28 +95,14 @@ export async function scanItem(
     throw new ValidationError("Item not expected in this box");
   }
 
-  if (matchingLine.scannedQty >= matchingLine.expectedQty) {
+  if (!matchingLine) {
     throw new ValidationError("Already at expected quantity for this line.");
-  }
-
-  if (product.tracking === "serial") {
-    const ok = await _validateLotSerial(product, lotSerial);
-    if (!ok) {
-      throw new ValidationError("A valid serial number is required for this item");
-    }
-  } else if (product.tracking === "lot") {
-    if (!lotSerial || !lotSerial.trim()) {
-      throw new ValidationError("A lot number is required for this item");
-    }
   }
 
   const updatedLine = await prisma.$transaction(async (tx) => {
     const updated = await tx.receivingBoxLine.update({
       where: { id: matchingLine.id },
-      data: {
-        scannedQty: { increment: 1 },
-        lotSerial: lotSerial ?? matchingLine.lotSerial,
-      },
+      data: { scannedQty: { increment: 1 } },
       include: { product: true },
     });
     if (box.state === "not_started") {

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { computeToSummary, getReceivingTO } from "@/lib/receiving";
+import Breadcrumbs from "@/components/Breadcrumbs";
 
 const BOX_STATE_COLORS: Record<string, string> = {
   not_started: "bg-zinc-100 text-zinc-700",
@@ -28,6 +29,7 @@ export default async function ReceivingToPage({ params }: { params: Promise<{ id
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">
+      <Breadcrumbs items={[{ label: "Receiving", href: "/receiving" }, { label: to.name }]} />
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-zinc-200 bg-white p-4">
         <div>
           <h1 className="text-xl font-semibold text-zinc-900">{to.name}</h1>

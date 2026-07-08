@@ -135,17 +135,35 @@ model ReplenishmentRequestLine {
   requestId     String
   productId     String
   requestedQty  Float
-  // MOCK field: in production this is populated by a real-time OFS stock /
-  // FEFO validation call. Here it is either entered manually or auto-filled
-  // by the "Confirm" action's stub check (see lib/replenishment.ts).
+  // Populated when the request is confirmed. MVP interim process (no real
+  // OFS API yet): OFS emails a confirmation, and store ops uploads the
+  // WMS-provided excel of confirmed units (SKU + lot_serial, one row per
+  // unit) -- see confirmReplenishmentRequestWithExcel in lib/replenishment.ts.
+  // confirmedQty is derived from that upload, not entered manually.
   confirmedQty  Float          @default(0)
   priorityWeight PriorityWeight @default(combined)
 
-  request ReplenishmentRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  product Product              @relation(fields: [productId], references: [id])
+  request ReplenishmentRequest      @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  product Product                   @relation(fields: [productId], references: [id])
+  confirmedUnits ReplenishmentConfirmedUnit[]
 
   @@index([requestId])
   @@map("replenishment_request_lines")
+}
+
+// One row per confirmed physical unit, taken directly from the WMS excel
+// upload. Grouping these by (productId, lotSerial) is what determines the
+// receiving TO's box lines when the TO is auto-created on confirm.
+model ReplenishmentConfirmedUnit {
+  id        String   @id @default(cuid())
+  lineId    String
+  lotSerial String?
+  createdAt DateTime @default(now())
+
+  line ReplenishmentRequestLine @relation(fields: [lineId], references: [id], onDelete: Cascade)
+
+  @@index([lineId])
+  @@map("replenishment_confirmed_units")
 }
 
 // ---------------------------------------------------------------------------

@@ -3,25 +3,30 @@
 A standalone Next.js prototype (no Odoo) implementing two store operations
 workflows, built to deploy on Vercel with a hosted Postgres database:
 
-- **Module 1 — Store Replenishment Request (PO)**: draft a request per
-  store, add lines, confirm it and see requested vs. confirmed quantity
-  side by side.
-- **Module 2 — Store Receiving (GRN)**: scan shipments into boxes,
-  reconcile discrepancies, and recount with a full audit trail.
+- **Module 1 — Store Replenishment Request (PO)**: draft a request (store
+  ops only ever sets `requestedQty`), **Submit** it, then **Confirm** it by
+  uploading the WMS-provided excel of confirmed units (one row per unit:
+  `sku` + `lot_serial`) once OFS's confirmation email arrives. Confirming
+  auto-creates the matching receiving shipment.
+- **Module 2 — Store Receiving (GRN)**: scan a single barcode per item —
+  expected lot/serial is already known (carried forward from the
+  replenishment confirmation), so there's nothing to type in — reconcile
+  discrepancies, and recount with a full audit trail.
 - **Module 3 — Access Control (store scoping)**: every store dropdown/list
   in Modules 1 and 2 is hard-filtered to the stores a user has an active,
   ticket-authorized grant for.
 
 External systems referenced in the spec (OFS, WMS Lot Moderator, BC, LMS)
-do not exist yet. Every integration point that stands in for one of them is
-marked in code with a comment of the form:
+don't have real APIs yet. The real interim MVP process for replenishment
+confirmation is a human one (OFS emails a confirmation, store ops uploads
+the WMS excel) — that part is real, not mocked. What's actually mocked is
+flagged inline with a comment of the form:
 
 ```
-# MOCK: replace with real API call to <system>
+// MOCK: replace with real API call to <system>
 ```
 
-grep for `MOCK:` under `lib/` to find all of them (stock availability
-check, lot/serial validation).
+grep for `MOCK:` under `lib/` to find them.
 
 ## Tech stack
 
@@ -67,10 +72,12 @@ npm test
 ```
 
 Runs against the same `DATABASE_URL` as the dev server (integration tests,
-not mocked Prisma) — covers store scoping, the FIFO/no-backorder cap on
-confirm, the scan-flow guards (unexpected item, over-scan, lot/serial
-validation), the discrepancy-reason gate on Finish Box, and the
-recount → append-only correction flow.
+not mocked Prisma) — covers store scoping, the submit/confirm-via-excel
+flow (confirmedQty derived from matching rows, rejection of missing/unknown
+SKUs, auto-created TO with box lines grouped by product+lot_serial), the
+scan-flow guards (unexpected item, over-scan, multiple lot/serial lines per
+product), the discrepancy-reason gate on Finish Box, and the recount →
+append-only correction flow.
 
 ## Deploying to Vercel
 
@@ -91,14 +98,17 @@ recount → append-only correction flow.
 
 ## Known simplifications vs. the real system
 
-- **No stock reservation.** Confirming a replenishment request does not
-  deduct from `Product.qtyAvailable`. The real OFS deducts sellable stock
-  at approval time; doing that safely here would need a reservation /
-  unreservation mechanism (e.g. on reject or line edits), which is out of
-  scope for this prototype. This is called out in
-  [`lib/replenishment.ts`](lib/replenishment.ts).
+- **Confirmation excel format.** The uploaded file needs a `sku` column and
+  a `lot_serial` column (header matching is case/spacing-insensitive), one
+  row per confirmed physical unit. Every line on the request needs at least
+  one matching row; unknown SKUs or missing lines are rejected rather than
+  silently ignored. `lot_serial` can be blank for non-tracked products —
+  the row still counts toward that line's confirmed quantity.
 - **Barcode = SKU.** The scan flow matches the scanned string directly
   against `Product.sku` rather than a real GTIN/barcode lookup.
+- **One box per auto-created shipment.** Confirming a request puts every
+  line into a single `BOX-1`; splitting a shipment across multiple physical
+  boxes is a warehouse packing decision this prototype doesn't model.
 - **Auth is intentionally minimal** — a signed cookie, no SSO/OAuth,
   suitable for this prototype only.
 

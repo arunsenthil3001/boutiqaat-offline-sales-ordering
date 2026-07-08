@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { nextSequence } from "@/lib/sequence";
 import { assertStoreAccess, getAllowedStoreIds } from "@/lib/store-access";
 import { NotFoundError, ValidationError } from "@/lib/errors";
+import type { ConfirmedUnitRow } from "@/lib/excel";
 import type { PriorityWeight, ReplenishmentState } from "@prisma/client";
 
 export async function listReplenishmentRequests(
@@ -31,6 +32,7 @@ export async function getReplenishmentRequest(userId: string, requestId: string)
     include: {
       store: true,
       lines: { include: { product: true } },
+      receivingTOs: { select: { id: true, name: true } },
     },
   });
   if (!request) throw new NotFoundError("Replenishment request not found");
@@ -85,59 +87,139 @@ export async function removeRequestLine(userId: string, requestId: string, lineI
 }
 
 /**
- * MOCK: replace with real API call to OFS.
- *
- * In production, confirmed_qty and the FIFO/FEFO capping decision come from
- * a real-time OFS stock validation call. Here we simulate it by reading the
- * local Product.qtyAvailable snapshot and capping to it.
+ * action_submit(): the store-ops action. Locks in requestedQty and moves
+ * draft -> submitted. This represents the request being sent to OFS;
+ * confirmedQty stays 0 on every line until the confirmation below.
  */
-function mockOfsStockCheck(requestedQty: number, qtyAvailable: number): number {
-  // No backorder: confirmed quantity never exceeds what is reported available.
-  return Math.min(requestedQty, Math.max(qtyAvailable, 0));
+export async function submitReplenishmentRequest(userId: string, requestId: string) {
+  const request = await getReplenishmentRequest(userId, requestId);
+  if (request.state !== "draft") {
+    throw new ValidationError("Only draft requests can be submitted");
+  }
+  if (request.lines.length === 0) {
+    throw new ValidationError("Add at least one line before submitting");
+  }
+
+  return prisma.replenishmentRequest.update({
+    where: { id: requestId },
+    data: { state: "submitted" },
+    include: { store: true, lines: { include: { product: true } } },
+  });
 }
 
 /**
- * action_confirm(): runs the (mocked) stock check for every line, caps
- * confirmed_qty at available stock with no backorder, and moves the
- * request to `confirmed`.
+ * action_confirm(): MVP interim process -- there is no real-time OFS API
+ * yet. OFS sends a confirmation by email, and store ops confirms in-app by
+ * uploading the WMS-provided excel of confirmed units (one row per
+ * physical unit: SKU + lot_serial). This is not a synthetic stock check;
+ * confirmedQty is derived directly from the uploaded rows.
  *
- * Known simplification vs. real OFS behavior: this does NOT reserve or
- * deduct from Product.qtyAvailable. The real OFS deducts from sellable
- * stock at approval time; doing that here would require a proper
- * reservation/unreservation mechanism (e.g. on reject or line edits) which
- * is out of scope for this prototype. Confirmed quantities are therefore
- * informational only until a reservation mechanism is added.
+ * Every line on the request must have at least one matching row, and every
+ * row's SKU must belong to a line on this request -- partial/mismatched
+ * uploads are rejected rather than silently ignored.
+ *
+ * On success this also auto-creates the receiving TO for this request:
+ * rows are grouped by (product, lot_serial) into box lines (a shared
+ * lot/serial groups into one line with expectedQty = its unit count; a
+ * unique serial becomes its own expectedQty=1 line), so Receiving can
+ * simply scan a barcode against an already-known expected lot/serial
+ * instead of asking the receiver to type one in.
  */
-export async function confirmReplenishmentRequest(userId: string, requestId: string) {
+export async function confirmReplenishmentRequestWithExcel(
+  userId: string,
+  requestId: string,
+  rows: ConfirmedUnitRow[]
+) {
   const request = await getReplenishmentRequest(userId, requestId);
-  if (request.state !== "draft") {
-    throw new ValidationError("Only draft requests can be confirmed");
+  if (request.state !== "submitted") {
+    throw new ValidationError("Only submitted requests can be confirmed");
   }
-  if (request.lines.length === 0) {
-    throw new ValidationError("Add at least one line before confirming");
+  if (rows.length === 0) {
+    throw new ValidationError("The uploaded file has no rows");
+  }
+
+  const skus = [...new Set(rows.map((r) => r.sku))];
+  const products = await prisma.product.findMany({ where: { sku: { in: skus } } });
+  const productBySku = new Map(products.map((p) => [p.sku, p]));
+
+  const unknownSkus = skus.filter((sku) => !productBySku.has(sku));
+  if (unknownSkus.length > 0) {
+    throw new ValidationError(`Unknown SKU(s) in uploaded file: ${unknownSkus.join(", ")}`);
+  }
+
+  const lineByProductId = new Map(request.lines.map((l) => [l.productId, l]));
+  const rowsOffRequest = rows.filter((r) => !lineByProductId.has(productBySku.get(r.sku)!.id));
+  if (rowsOffRequest.length > 0) {
+    const skusList = [...new Set(rowsOffRequest.map((r) => r.sku))].join(", ");
+    throw new ValidationError(`Uploaded file has SKU(s) not on this request: ${skusList}`);
+  }
+
+  const missingLines = request.lines.filter(
+    (line) => !rows.some((r) => productBySku.get(r.sku)!.id === line.productId)
+  );
+  if (missingLines.length > 0) {
+    const names = missingLines.map((l) => l.product.name).join(", ");
+    throw new ValidationError(`Uploaded file is missing rows for: ${names}`);
+  }
+
+  const countByProductId = new Map<string, number>();
+  const unitGroups = new Map<string, { productId: string; lotSerial: string | null; qty: number }>();
+  for (const row of rows) {
+    const product = productBySku.get(row.sku)!;
+    countByProductId.set(product.id, (countByProductId.get(product.id) ?? 0) + 1);
+    const groupKey = `${product.id}::${row.lotSerial ?? ""}`;
+    const existing = unitGroups.get(groupKey);
+    if (existing) existing.qty += 1;
+    else unitGroups.set(groupKey, { productId: product.id, lotSerial: row.lotSerial, qty: 1 });
   }
 
   return prisma.$transaction(async (tx) => {
-    // state transitions through `submitted` on its way to `confirmed`,
-    // mirroring the draft -> submitted -> confirmed flow from the spec.
-    await tx.replenishmentRequest.update({
-      where: { id: requestId },
-      data: { state: "submitted" },
-    });
-
     for (const line of request.lines) {
-      const confirmedQty = mockOfsStockCheck(line.requestedQty, line.product.qtyAvailable);
       await tx.replenishmentRequestLine.update({
         where: { id: line.id },
-        data: { confirmedQty },
+        data: { confirmedQty: countByProductId.get(line.productId) ?? 0 },
       });
     }
 
-    return tx.replenishmentRequest.update({
+    await tx.replenishmentConfirmedUnit.createMany({
+      data: rows.map((row) => ({
+        lineId: lineByProductId.get(productBySku.get(row.sku)!.id)!.id,
+        lotSerial: row.lotSerial,
+      })),
+    });
+
+    const updatedRequest = await tx.replenishmentRequest.update({
       where: { id: requestId },
       data: { state: "confirmed" },
       include: { store: true, lines: { include: { product: true } } },
     });
+
+    const toName = await nextSequence(tx, "receiving_to", "TO");
+    const to = await tx.receivingTO.create({
+      data: {
+        name: toName,
+        storeId: request.storeId,
+        requestId: request.id,
+        state: "shipped",
+        boxes: {
+          create: [
+            {
+              boxCode: "BOX-1",
+              state: "not_started",
+              lines: {
+                create: [...unitGroups.values()].map((g) => ({
+                  productId: g.productId,
+                  lotSerial: g.lotSerial,
+                  expectedQty: g.qty,
+                })),
+              },
+            },
+          ],
+        },
+      },
+    });
+
+    return { request: updatedRequest, to };
   });
 }
 

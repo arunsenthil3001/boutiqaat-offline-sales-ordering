@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 type Product = { id: string; sku: string; name: string };
@@ -11,6 +12,7 @@ type Line = {
   priorityWeight: "offline_only" | "combined";
   product: { id: string; sku: string; name: string };
 };
+type ReceivingTo = { id: string; name: string };
 type RequestData = {
   id: string;
   name: string;
@@ -18,6 +20,7 @@ type RequestData = {
   requestDate: string;
   store: { id: string; name: string };
   lines: Line[];
+  receivingTOs: ReceivingTo[];
 };
 
 const STATE_COLORS: Record<string, string> = {
@@ -37,12 +40,14 @@ export default function RequestDetail({
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [productId, setProductId] = useState(products[0]?.id ?? "");
   const [requestedQty, setRequestedQty] = useState(1);
   const [priorityWeight, setPriorityWeight] = useState<"offline_only" | "combined">("combined");
 
   const isDraft = request.state === "draft";
+  const isSubmitted = request.state === "submitted";
 
   async function addLine() {
     setError(null);
@@ -74,11 +79,37 @@ export default function RequestDetail({
     }
   }
 
-  async function confirm() {
+  async function submit() {
     setError(null);
     setBusy(true);
     try {
-      const res = await fetch(`/api/replenishment/${request.id}/confirm`, { method: "POST" });
+      const res = await fetch(`/api/replenishment/${request.id}/submit`, { method: "POST" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setError(body.error ?? "Could not submit request");
+        return;
+      }
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmWithExcel() {
+    setError(null);
+    const file = fileInputRef.current?.files?.[0];
+    if (!file) {
+      setError("Choose the WMS confirmation excel file first");
+      return;
+    }
+    setBusy(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch(`/api/replenishment/${request.id}/confirm`, {
+        method: "POST",
+        body: formData,
+      });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         setError(body.error ?? "Could not confirm request");
@@ -103,15 +134,52 @@ export default function RequestDetail({
           </span>
           {isDraft && (
             <button
-              onClick={confirm}
+              onClick={submit}
               disabled={busy || request.lines.length === 0}
               className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
             >
-              Confirm
+              Submit
             </button>
           )}
         </div>
       </div>
+
+      {isSubmitted && (
+        <div className="mt-6 rounded-lg border border-blue-200 bg-blue-50 p-4">
+          <p className="text-sm text-blue-900">
+            Awaiting OFS confirmation email. Once received, upload the WMS-provided excel (columns:{" "}
+            <code>sku</code>, <code>lot_serial</code> -- one row per confirmed unit) to confirm this request and
+            generate the receiving shipment.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <input ref={fileInputRef} type="file" accept=".xlsx,.xls,.csv" className="text-sm text-zinc-900" />
+            <button
+              onClick={confirmWithExcel}
+              disabled={busy}
+              className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+            >
+              Confirm
+            </button>
+          </div>
+        </div>
+      )}
+
+      {request.state === "confirmed" && request.receivingTOs.length > 0 && (
+        <div className="mt-6 rounded-lg border border-green-200 bg-green-50 p-4">
+          <p className="text-sm text-green-900">
+            Confirmed. Receiving shipment{" "}
+            {request.receivingTOs.map((to, i) => (
+              <span key={to.id}>
+                {i > 0 && ", "}
+                <Link href={`/receiving/${to.id}`} className="font-medium underline">
+                  {to.name}
+                </Link>
+              </span>
+            ))}{" "}
+            was generated automatically.
+          </p>
+        </div>
+      )}
 
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
 
