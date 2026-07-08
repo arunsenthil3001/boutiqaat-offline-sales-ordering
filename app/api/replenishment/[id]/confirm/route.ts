@@ -14,6 +14,6 @@ export const POST = withApiUser<{ params: Promise<{ id: string }> }>(async (user
   }
 
   const rows = parseConfirmedUnitsExcel(await file.arrayBuffer());
-  const { request, to } = await confirmReplenishmentRequestWithExcel(userId, id, rows);
-  return NextResponse.json({ request, to });
+  const { request, tos } = await confirmReplenishmentRequestWithExcel(userId, id, rows);
+  return NextResponse.json({ request, tos });
 });

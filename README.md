@@ -96,19 +96,33 @@ append-only correction flow.
 4. Re-run `npm run db:seed` once against the production `DATABASE_URL` if
    you want the same demo data there (`DATABASE_URL=... npm run db:seed`).
 
+## Confirmation excel format
+
+Matches the real WMS export format (validated against an actual sample
+file), not a simplified placeholder. Required columns (header matching is
+case/spacing-insensitive): `Item No` (SKU), `QTY`, `Box`, `Transfer Order
+No`. Optional: `Barcode` (composite scan code, e.g.
+`MU-00016056_LOT00134741` — this is literally what gets scanned during
+receiving) and `Expiry Date`.
+
+One row per (box, SKU, lot/serial) with an explicit `QTY` — not one row per
+physical unit. `confirmedQty` on a request line is the sum of `QTY` across
+every row matching that line's product. Every requested line needs at
+least one matching row; unknown SKUs or missing lines are rejected rather
+than silently ignored.
+
+Rows are grouped by `Transfer Order No` into separate receiving TOs (named
+with the real WMS number, not a generated one — a single upload can create
+several TOs if it spans multiple transfer orders), then by `Box` into
+boxes, then by (SKU, `Barcode`) into box lines. Receiving's scan flow
+matches a scanned value against a line's expected `Barcode` first, falling
+back to a bare SKU match.
+
 ## Known simplifications vs. the real system
 
-- **Confirmation excel format.** The uploaded file needs a `sku` column and
-  a `lot_serial` column (header matching is case/spacing-insensitive), one
-  row per confirmed physical unit. Every line on the request needs at least
-  one matching row; unknown SKUs or missing lines are rejected rather than
-  silently ignored. `lot_serial` can be blank for non-tracked products —
-  the row still counts toward that line's confirmed quantity.
-- **Barcode = SKU.** The scan flow matches the scanned string directly
-  against `Product.sku` rather than a real GTIN/barcode lookup.
-- **One box per auto-created shipment.** Confirming a request puts every
-  line into a single `BOX-1`; splitting a shipment across multiple physical
-  boxes is a warehouse packing decision this prototype doesn't model.
+- **Barcode = SKU for non-lot items.** Where the confirmation excel has no
+  `Barcode` value for a line, the scan flow falls back to matching
+  `Product.sku` directly rather than a real GTIN/barcode lookup.
 - **Auth is intentionally minimal** — a signed cookie, no SSO/OAuth,
   suitable for this prototype only.
 

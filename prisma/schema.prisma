@@ -137,9 +137,10 @@ model ReplenishmentRequestLine {
   requestedQty  Float
   // Populated when the request is confirmed. MVP interim process (no real
   // OFS API yet): OFS emails a confirmation, and store ops uploads the
-  // WMS-provided excel of confirmed units (SKU + lot_serial, one row per
-  // unit) -- see confirmReplenishmentRequestWithExcel in lib/replenishment.ts.
-  // confirmedQty is derived from that upload, not entered manually.
+  // WMS-provided confirmation excel -- see confirmReplenishmentRequestWithExcel
+  // in lib/replenishment.ts. confirmedQty is the sum of that upload's QTY
+  // column across every row matching this line's product, not entered
+  // manually.
   confirmedQty  Float          @default(0)
   priorityWeight PriorityWeight @default(combined)
 
@@ -151,14 +152,22 @@ model ReplenishmentRequestLine {
   @@map("replenishment_request_lines")
 }
 
-// One row per confirmed physical unit, taken directly from the WMS excel
-// upload. Grouping these by (productId, lotSerial) is what determines the
-// receiving TO's box lines when the TO is auto-created on confirm.
+// One row per line of the WMS confirmation excel (real format: an explicit
+// QTY column, not one row per physical unit). Grouping these by
+// (transferOrderNo, box, productId, barcode) is what determines the
+// receiving TOs/boxes/lines auto-created on confirm -- see
+// confirmReplenishmentRequestWithExcel in lib/replenishment.ts.
 model ReplenishmentConfirmedUnit {
-  id        String   @id @default(cuid())
-  lineId    String
-  lotSerial String?
-  createdAt DateTime @default(now())
+  id              String    @id @default(cuid())
+  lineId          String
+  transferOrderNo String
+  box             String
+  // The composite scan barcode (e.g. SKU_LOT_SERIAL) -- this is literally
+  // what gets scanned during receiving, not a separate lot/serial field.
+  barcode         String?
+  qty             Float
+  expiryDate      DateTime?
+  createdAt       DateTime  @default(now())
 
   line ReplenishmentRequestLine @relation(fields: [lineId], references: [id], onDelete: Cascade)
 
@@ -179,7 +188,10 @@ enum ReceivingToState {
 
 model ReceivingTO {
   id        String           @id @default(cuid())
-  name      String           @unique // TO-00001
+  // WMS's own Transfer Order number when auto-created from a confirmed
+  // replenishment request (e.g. "KTO-2526-00007834"); our own generated
+  // "TO-00001" sequence otherwise for TOs created outside that flow.
+  name      String           @unique
   storeId   String
   requestId String?
   state     ReceivingToState @default(shipped)
@@ -227,10 +239,14 @@ model ReceivingBoxLine {
   id                String             @id @default(cuid())
   boxId             String
   productId         String
+  // The expected composite scan barcode carried forward from the WMS
+  // confirmation excel (e.g. SKU_LOT_SERIAL) -- this is what a scan is
+  // matched against, not something typed in manually during receiving.
   lotSerial         String?
   expectedQty       Float
   scannedQty        Float              @default(0)
   discrepancyReason DiscrepancyReason?
+  expiryDate        DateTime?
 
   box         ReceivingBox          @relation(fields: [boxId], references: [id], onDelete: Cascade)
   product     Product               @relation(fields: [productId], references: [id])

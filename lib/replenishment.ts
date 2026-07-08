@@ -110,20 +110,23 @@ export async function submitReplenishmentRequest(userId: string, requestId: stri
 /**
  * action_confirm(): MVP interim process -- there is no real-time OFS API
  * yet. OFS sends a confirmation by email, and store ops confirms in-app by
- * uploading the WMS-provided excel of confirmed units (one row per
- * physical unit: SKU + lot_serial). This is not a synthetic stock check;
- * confirmedQty is derived directly from the uploaded rows.
+ * uploading the WMS confirmation excel (real format: Item No/SKU, Barcode,
+ * QTY, Box, Transfer Order No, Expiry Date -- one row per (box, SKU,
+ * lot/serial), not one row per physical unit). This is not a synthetic
+ * stock check; confirmedQty is the sum of QTY across every row matching a
+ * line's product.
  *
  * Every line on the request must have at least one matching row, and every
  * row's SKU must belong to a line on this request -- partial/mismatched
  * uploads are rejected rather than silently ignored.
  *
- * On success this also auto-creates the receiving TO for this request:
- * rows are grouped by (product, lot_serial) into box lines (a shared
- * lot/serial groups into one line with expectedQty = its unit count; a
- * unique serial becomes its own expectedQty=1 line), so Receiving can
- * simply scan a barcode against an already-known expected lot/serial
- * instead of asking the receiver to type one in.
+ * On success this also auto-creates the receiving shipment(s): rows are
+ * grouped by Transfer Order No (one ReceivingTO per distinct WMS TO number
+ * -- named with that real number, not a generated one), then by Box
+ * (one ReceivingBox per distinct box), then by (product, barcode) for the
+ * box lines (expectedQty = summed QTY). The barcode carried onto each line
+ * is the same composite value receiving will scan -- no separate lot/serial
+ * entry needed there.
  */
 export async function confirmReplenishmentRequestWithExcel(
   userId: string,
@@ -162,29 +165,58 @@ export async function confirmReplenishmentRequestWithExcel(
     throw new ValidationError(`Uploaded file is missing rows for: ${names}`);
   }
 
-  const countByProductId = new Map<string, number>();
-  const unitGroups = new Map<string, { productId: string; lotSerial: string | null; qty: number }>();
+  const qtyByProductId = new Map<string, number>();
   for (const row of rows) {
     const product = productBySku.get(row.sku)!;
-    countByProductId.set(product.id, (countByProductId.get(product.id) ?? 0) + 1);
-    const groupKey = `${product.id}::${row.lotSerial ?? ""}`;
-    const existing = unitGroups.get(groupKey);
-    if (existing) existing.qty += 1;
-    else unitGroups.set(groupKey, { productId: product.id, lotSerial: row.lotSerial, qty: 1 });
+    qtyByProductId.set(product.id, (qtyByProductId.get(product.id) ?? 0) + row.qty);
+  }
+
+  // transferOrderNo -> box -> (productId::barcode) -> expected line
+  type LineGroup = { productId: string; barcode: string | null; qty: number; expiryDate: Date | null };
+  const byTransferOrder = new Map<string, Map<string, Map<string, LineGroup>>>();
+  for (const row of rows) {
+    const product = productBySku.get(row.sku)!;
+    let byBox = byTransferOrder.get(row.transferOrderNo);
+    if (!byBox) {
+      byBox = new Map();
+      byTransferOrder.set(row.transferOrderNo, byBox);
+    }
+    let lineGroups = byBox.get(row.box);
+    if (!lineGroups) {
+      lineGroups = new Map();
+      byBox.set(row.box, lineGroups);
+    }
+    const groupKey = `${product.id}::${row.barcode ?? ""}`;
+    const existing = lineGroups.get(groupKey);
+    if (existing) {
+      existing.qty += row.qty;
+      existing.expiryDate = existing.expiryDate ?? row.expiryDate;
+    } else {
+      lineGroups.set(groupKey, {
+        productId: product.id,
+        barcode: row.barcode,
+        qty: row.qty,
+        expiryDate: row.expiryDate,
+      });
+    }
   }
 
   return prisma.$transaction(async (tx) => {
     for (const line of request.lines) {
       await tx.replenishmentRequestLine.update({
         where: { id: line.id },
-        data: { confirmedQty: countByProductId.get(line.productId) ?? 0 },
+        data: { confirmedQty: qtyByProductId.get(line.productId) ?? 0 },
       });
     }
 
     await tx.replenishmentConfirmedUnit.createMany({
       data: rows.map((row) => ({
         lineId: lineByProductId.get(productBySku.get(row.sku)!.id)!.id,
-        lotSerial: row.lotSerial,
+        transferOrderNo: row.transferOrderNo,
+        box: row.box,
+        barcode: row.barcode,
+        qty: row.qty,
+        expiryDate: row.expiryDate,
       })),
     });
 
@@ -194,32 +226,34 @@ export async function confirmReplenishmentRequestWithExcel(
       include: { store: true, lines: { include: { product: true } } },
     });
 
-    const toName = await nextSequence(tx, "receiving_to", "TO");
-    const to = await tx.receivingTO.create({
-      data: {
-        name: toName,
-        storeId: request.storeId,
-        requestId: request.id,
-        state: "shipped",
-        boxes: {
-          create: [
-            {
-              boxCode: "BOX-1",
+    const createdTOs = [];
+    for (const [transferOrderNo, byBox] of byTransferOrder) {
+      const to = await tx.receivingTO.create({
+        data: {
+          name: transferOrderNo,
+          storeId: request.storeId,
+          requestId: request.id,
+          state: "shipped",
+          boxes: {
+            create: [...byBox.entries()].map(([boxCode, lineGroups]) => ({
+              boxCode,
               state: "not_started",
               lines: {
-                create: [...unitGroups.values()].map((g) => ({
+                create: [...lineGroups.values()].map((g) => ({
                   productId: g.productId,
-                  lotSerial: g.lotSerial,
+                  lotSerial: g.barcode,
                   expectedQty: g.qty,
+                  expiryDate: g.expiryDate,
                 })),
               },
-            },
-          ],
+            })),
+          },
         },
-      },
-    });
+      });
+      createdTOs.push(to);
+    }
 
-    return { request: updatedRequest, to };
+    return { request: updatedRequest, tos: createdTOs };
   });
 }
 

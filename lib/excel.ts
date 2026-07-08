@@ -1,25 +1,40 @@
 import * as XLSX from "xlsx";
 import { ValidationError } from "@/lib/errors";
 
-export type ConfirmedUnitRow = { sku: string; lotSerial: string | null };
+export type ConfirmedUnitRow = {
+  sku: string;
+  // The composite scan barcode (e.g. "MU-00016056_LOT00134741") -- this is
+  // literally what gets scanned during receiving, not a separate field the
+  // receiver types in.
+  barcode: string | null;
+  qty: number;
+  box: string;
+  transferOrderNo: string;
+  expiryDate: Date | null;
+};
 
 /** Normalizes a header cell to match regardless of casing/spacing/underscores
- * (e.g. "Lot Serial", "lot_serial", "LOT-SERIAL" all match "lotserial"). */
+ * (e.g. "Item No", "item_no", "ITEM-NO" all match "itemno"). */
 function normalizeHeader(header: string): string {
   return header.trim().toLowerCase().replace(/[\s_-]/g, "");
 }
 
-const SKU_HEADERS = new Set(["sku"]);
-const LOT_SERIAL_HEADERS = new Set(["lotserial", "lot", "serial"]);
+const SKU_HEADERS = new Set(["itemno", "sku"]);
+const BARCODE_HEADERS = new Set(["barcode"]);
+const QTY_HEADERS = new Set(["qty", "quantity"]);
+const BOX_HEADERS = new Set(["box"]);
+const TRANSFER_ORDER_HEADERS = new Set(["transferorderno", "transferorder", "tonumber", "to"]);
+const EXPIRY_HEADERS = new Set(["expirydate", "expiry"]);
 
 /**
- * Parses the WMS-provided confirmation excel: one row per confirmed
- * physical unit, with a SKU column and a lot_serial column (lot_serial may
- * be blank for products that aren't lot/serial tracked -- the row still
- * counts toward that SKU's confirmed quantity).
+ * Parses the WMS confirmation excel (real format, e.g. "KT TO Test"
+ * exports): one row per (box, SKU, lot/serial) with an explicit QTY column
+ * -- not one row per physical unit. Required columns: Item No (SKU), QTY,
+ * Box, Transfer Order No. Barcode and Expiry Date are optional but used
+ * when present.
  */
 export function parseConfirmedUnitsExcel(buffer: ArrayBuffer): ConfirmedUnitRow[] {
-  const workbook = XLSX.read(buffer, { type: "array" });
+  const workbook = XLSX.read(buffer, { type: "array", cellDates: true });
   const sheetName = workbook.SheetNames[0];
   if (!sheetName) {
     throw new ValidationError("The uploaded file has no sheets");
@@ -34,20 +49,46 @@ export function parseConfirmedUnitsExcel(buffer: ArrayBuffer): ConfirmedUnitRow[
   for (const key of Object.keys(rows[0])) {
     headerMap.set(normalizeHeader(key), key);
   }
+  const find = (set: Set<string>) => [...set].map((h) => headerMap.get(h)).find(Boolean);
 
-  const skuKey = [...SKU_HEADERS].map((h) => headerMap.get(h)).find(Boolean);
-  const lotSerialKey = [...LOT_SERIAL_HEADERS].map((h) => headerMap.get(h)).find(Boolean);
+  const skuKey = find(SKU_HEADERS);
+  const barcodeKey = find(BARCODE_HEADERS);
+  const qtyKey = find(QTY_HEADERS);
+  const boxKey = find(BOX_HEADERS);
+  const transferOrderKey = find(TRANSFER_ORDER_HEADERS);
+  const expiryKey = find(EXPIRY_HEADERS);
 
-  if (!skuKey) {
-    throw new ValidationError('The uploaded file is missing a "SKU" column');
+  if (!skuKey) throw new ValidationError('The uploaded file is missing an "Item No" (SKU) column');
+  if (!qtyKey) throw new ValidationError('The uploaded file is missing a "QTY" column');
+  if (!boxKey) throw new ValidationError('The uploaded file is missing a "Box" column');
+  if (!transferOrderKey) {
+    throw new ValidationError('The uploaded file is missing a "Transfer Order No" column');
   }
 
   return rows.map((row, index) => {
+    const rowNum = index + 2; // +1 for header row, +1 for 1-indexing
+
     const sku = String(row[skuKey] ?? "").trim();
-    if (!sku) {
-      throw new ValidationError(`Row ${index + 2} is missing a SKU value`);
+    if (!sku) throw new ValidationError(`Row ${rowNum} is missing an Item No (SKU) value`);
+
+    const qtyRaw = row[qtyKey];
+    const qty = typeof qtyRaw === "number" ? qtyRaw : parseFloat(String(qtyRaw));
+    if (!Number.isFinite(qty) || qty <= 0) {
+      throw new ValidationError(`Row ${rowNum} has an invalid QTY value`);
     }
-    const rawLotSerial = lotSerialKey ? String(row[lotSerialKey] ?? "").trim() : "";
-    return { sku, lotSerial: rawLotSerial || null };
+
+    const box = String(row[boxKey] ?? "").trim();
+    if (!box) throw new ValidationError(`Row ${rowNum} is missing a Box value`);
+
+    const transferOrderNo = String(row[transferOrderKey] ?? "").trim();
+    if (!transferOrderNo) {
+      throw new ValidationError(`Row ${rowNum} is missing a Transfer Order No value`);
+    }
+
+    const barcodeRaw = barcodeKey ? String(row[barcodeKey] ?? "").trim() : "";
+    const expiryRaw = expiryKey ? row[expiryKey] : undefined;
+    const expiryDate = expiryRaw instanceof Date ? expiryRaw : null;
+
+    return { sku, barcode: barcodeRaw || null, qty, box, transferOrderNo, expiryDate };
   });
 }

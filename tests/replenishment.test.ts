@@ -9,6 +9,7 @@ import { StoreAccessDeniedError } from "@/lib/store-access";
 import { ValidationError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { makeProduct, makeStore, makeUser, grantAccess } from "./helpers";
+import { randomUUID } from "node:crypto";
 
 async function draftWithLines(
   user: { id: string },
@@ -20,6 +21,10 @@ async function draftWithLines(
     await addRequestLine(user.id, request.id, line);
   }
   return request;
+}
+
+function toNumber() {
+  return `KTO-TEST-${randomUUID().slice(0, 8)}`;
 }
 
 describe("Module 1: replenishment requests", () => {
@@ -44,12 +49,13 @@ describe("Module 1: replenishment requests", () => {
     await expect(submitReplenishmentRequest(user.id, request.id)).rejects.toBeInstanceOf(ValidationError);
   });
 
-  it("confirms via the WMS excel rows: confirmedQty = count of matching rows per SKU", async () => {
+  it("confirms via the WMS excel rows: confirmedQty = sum of QTY per SKU (real format has an explicit qty column)", async () => {
     const user = await makeUser();
     const store = await makeStore();
     await grantAccess(user.id, store.id);
     const shirt = await makeProduct({ tracking: "none" });
     const watch = await makeProduct({ tracking: "serial" });
+    const to = toNumber();
 
     const request = await draftWithLines(user, store, [
       { productId: shirt.id, requestedQty: 5 },
@@ -57,12 +63,10 @@ describe("Module 1: replenishment requests", () => {
     ]);
     await submitReplenishmentRequest(user.id, request.id);
 
+    // A lot-tracked line: one row, QTY=3 (not three separate rows).
     const { request: confirmed } = await confirmReplenishmentRequestWithExcel(user.id, request.id, [
-      { sku: shirt.sku, lotSerial: null },
-      { sku: shirt.sku, lotSerial: null },
-      { sku: shirt.sku, lotSerial: null },
-      { sku: watch.sku, lotSerial: "SN-1" },
-      { sku: watch.sku, lotSerial: "SN-2" },
+      { sku: shirt.sku, barcode: null, qty: 3, box: "BOX_001", transferOrderNo: to, expiryDate: null },
+      { sku: watch.sku, barcode: `${watch.sku}_SN-1`, qty: 2, box: "BOX_001", transferOrderNo: to, expiryDate: null },
     ]);
 
     expect(confirmed.state).toBe("confirmed");
@@ -72,53 +76,82 @@ describe("Module 1: replenishment requests", () => {
     expect(watchLine.confirmedQty).toBe(2); // fully matched
   });
 
-  it("auto-creates a receiving TO with box lines grouped by product+lot_serial", async () => {
+  it("auto-creates a receiving TO named with the real WMS transfer order number", async () => {
     const user = await makeUser();
     const store = await makeStore();
     await grantAccess(user.id, store.id);
     const watch = await makeProduct({ tracking: "serial" });
+    const to = toNumber();
 
     const request = await draftWithLines(user, store, [{ productId: watch.id, requestedQty: 2 }]);
     await submitReplenishmentRequest(user.id, request.id);
-    const { to } = await confirmReplenishmentRequestWithExcel(user.id, request.id, [
-      { sku: watch.sku, lotSerial: "SN-1" },
-      { sku: watch.sku, lotSerial: "SN-2" },
+    const { tos } = await confirmReplenishmentRequestWithExcel(user.id, request.id, [
+      { sku: watch.sku, barcode: `${watch.sku}_SN-1`, qty: 1, box: "BOX_001", transferOrderNo: to, expiryDate: null },
+      { sku: watch.sku, barcode: `${watch.sku}_SN-2`, qty: 1, box: "BOX_001", transferOrderNo: to, expiryDate: null },
     ]);
 
+    expect(tos).toHaveLength(1);
+    expect(tos[0].name).toBe(to); // real WMS number, not a generated TO-XXXXX
     const created = await prisma.receivingTO.findUnique({
-      where: { id: to.id },
+      where: { id: tos[0].id },
       include: { boxes: { include: { lines: true } } },
     });
     expect(created?.requestId).toBe(request.id);
     expect(created?.storeId).toBe(store.id);
+    expect(created?.boxes).toHaveLength(1);
+    expect(created?.boxes[0].boxCode).toBe("BOX_001");
     const lines = created!.boxes[0].lines;
-    expect(lines).toHaveLength(2); // two distinct serials -> two separate lines
+    expect(lines).toHaveLength(2); // two distinct serial barcodes -> two separate lines
     expect(lines.every((l) => l.expectedQty === 1)).toBe(true);
-    expect(new Set(lines.map((l) => l.lotSerial))).toEqual(new Set(["SN-1", "SN-2"]));
+    expect(new Set(lines.map((l) => l.lotSerial))).toEqual(
+      new Set([`${watch.sku}_SN-1`, `${watch.sku}_SN-2`])
+    );
   });
 
-  it("groups units sharing the same lot into one box line with expectedQty = count", async () => {
+  it("splits rows across multiple boxes and multiple TOs when the excel spans them", async () => {
     const user = await makeUser();
     const store = await makeStore();
     await grantAccess(user.id, store.id);
-    const perfume = await makeProduct({ tracking: "lot" });
+    const product = await makeProduct({ tracking: "none" });
+    const toA = toNumber();
+    const toB = toNumber();
 
-    const request = await draftWithLines(user, store, [{ productId: perfume.id, requestedQty: 3 }]);
+    const request = await draftWithLines(user, store, [{ productId: product.id, requestedQty: 10 }]);
     await submitReplenishmentRequest(user.id, request.id);
-    const { to } = await confirmReplenishmentRequestWithExcel(user.id, request.id, [
-      { sku: perfume.sku, lotSerial: "LOT-4" },
-      { sku: perfume.sku, lotSerial: "LOT-4" },
-      { sku: perfume.sku, lotSerial: "LOT-4" },
+    const { tos } = await confirmReplenishmentRequestWithExcel(user.id, request.id, [
+      { sku: product.sku, barcode: null, qty: 3, box: "BOX_001", transferOrderNo: toA, expiryDate: null },
+      { sku: product.sku, barcode: null, qty: 4, box: "BOX_002", transferOrderNo: toA, expiryDate: null },
+      { sku: product.sku, barcode: null, qty: 3, box: "BOX_001", transferOrderNo: toB, expiryDate: null },
+    ]);
+
+    expect(tos).toHaveLength(2);
+    const foundA = tos.find((t) => t.name === toA)!;
+    const foundB = tos.find((t) => t.name === toB)!;
+    const loadedA = await prisma.receivingTO.findUnique({ where: { id: foundA.id }, include: { boxes: true } });
+    const loadedB = await prisma.receivingTO.findUnique({ where: { id: foundB.id }, include: { boxes: true } });
+    expect(loadedA?.boxes).toHaveLength(2); // BOX_001 + BOX_002
+    expect(loadedB?.boxes).toHaveLength(1);
+  });
+
+  it("captures expiry date on the auto-created box line", async () => {
+    const user = await makeUser();
+    const store = await makeStore();
+    await grantAccess(user.id, store.id);
+    const product = await makeProduct();
+    const to = toNumber();
+    const expiry = new Date("2026-12-31T00:00:00.000Z");
+
+    const request = await draftWithLines(user, store, [{ productId: product.id, requestedQty: 1 }]);
+    await submitReplenishmentRequest(user.id, request.id);
+    const { tos } = await confirmReplenishmentRequestWithExcel(user.id, request.id, [
+      { sku: product.sku, barcode: null, qty: 1, box: "BOX_001", transferOrderNo: to, expiryDate: expiry },
     ]);
 
     const created = await prisma.receivingTO.findUnique({
-      where: { id: to.id },
+      where: { id: tos[0].id },
       include: { boxes: { include: { lines: true } } },
     });
-    const lines = created!.boxes[0].lines;
-    expect(lines).toHaveLength(1);
-    expect(lines[0].expectedQty).toBe(3);
-    expect(lines[0].lotSerial).toBe("LOT-4");
+    expect(created?.boxes[0].lines[0].expiryDate?.toISOString()).toBe(expiry.toISOString());
   });
 
   it("rejects confirmation when the excel is missing rows for a requested line", async () => {
@@ -127,6 +160,7 @@ describe("Module 1: replenishment requests", () => {
     await grantAccess(user.id, store.id);
     const shirt = await makeProduct();
     const watch = await makeProduct();
+    const to = toNumber();
 
     const request = await draftWithLines(user, store, [
       { productId: shirt.id, requestedQty: 5 },
@@ -135,7 +169,9 @@ describe("Module 1: replenishment requests", () => {
     await submitReplenishmentRequest(user.id, request.id);
 
     await expect(
-      confirmReplenishmentRequestWithExcel(user.id, request.id, [{ sku: shirt.sku, lotSerial: null }])
+      confirmReplenishmentRequestWithExcel(user.id, request.id, [
+        { sku: shirt.sku, barcode: null, qty: 5, box: "BOX_001", transferOrderNo: to, expiryDate: null },
+      ])
     ).rejects.toBeInstanceOf(ValidationError);
   });
 
@@ -144,12 +180,15 @@ describe("Module 1: replenishment requests", () => {
     const store = await makeStore();
     await grantAccess(user.id, store.id);
     const shirt = await makeProduct();
+    const to = toNumber();
 
     const request = await draftWithLines(user, store, [{ productId: shirt.id, requestedQty: 1 }]);
     await submitReplenishmentRequest(user.id, request.id);
 
     await expect(
-      confirmReplenishmentRequestWithExcel(user.id, request.id, [{ sku: "SKU-DOES-NOT-EXIST", lotSerial: null }])
+      confirmReplenishmentRequestWithExcel(user.id, request.id, [
+        { sku: "SKU-DOES-NOT-EXIST", barcode: null, qty: 1, box: "BOX_001", transferOrderNo: to, expiryDate: null },
+      ])
     ).rejects.toBeInstanceOf(ValidationError);
   });
 

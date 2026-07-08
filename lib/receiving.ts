@@ -66,16 +66,15 @@ async function getBoxWithAccessCheck(userId: string, boxId: string) {
 
 /**
  * action_scan_item(): the core scan-flow used by the box receiving screen.
- * `barcode` is matched against Product.sku (MOCK: a real barcode scan would
- * hit a proper barcode/GTIN lookup, not a direct SKU match).
  *
- * There is no separate lot/serial entry here: expected lot/serial is
- * already known per line, carried forward from the replenishment
- * confirmation's WMS excel (see confirmReplenishmentRequestWithExcel in
- * lib/replenishment.ts), which is also why a single product can have
- * multiple box lines -- one per distinct lot/serial. A scan therefore
- * fills the first not-yet-complete line for the matched product rather
- * than assuming there is only one.
+ * A scan is matched two ways: first against a line's expected composite
+ * barcode (carried forward from the WMS confirmation excel -- this is the
+ * real barcode physically scanned off a lot/serial label, e.g.
+ * "MU-00016056_LOT00134741"), falling back to a bare Product.sku match for
+ * lines with no specific expected barcode. Because a product can have
+ * multiple box lines (one per distinct lot/serial), a scan fills the first
+ * not-yet-complete line among the matches rather than assuming there is
+ * only one.
  */
 export async function scanItem(userId: string, boxId: string, barcode: string) {
   const box = await getBoxWithAccessCheck(userId, boxId);
@@ -83,11 +82,15 @@ export async function scanItem(userId: string, boxId: string, barcode: string) {
     throw new ValidationError("Box is already completed. Use Recount to reopen it before scanning.");
   }
 
-  const product = await prisma.product.findUnique({ where: { sku: barcode } });
-  const linesForProduct = product ? box.lines.filter((l) => l.productId === product.id) : [];
-  const matchingLine = linesForProduct.find((l) => l.scannedQty < l.expectedQty);
+  let candidateLines = box.lines.filter((l) => l.lotSerial && l.lotSerial === barcode);
+  if (candidateLines.length === 0) {
+    const product = await prisma.product.findUnique({ where: { sku: barcode } });
+    if (product) {
+      candidateLines = box.lines.filter((l) => l.productId === product.id);
+    }
+  }
 
-  if (!product || linesForProduct.length === 0) {
+  if (candidateLines.length === 0) {
     // Never silently drop an unexpected scan -- log it for follow-up.
     await prisma.receivingUnexpectedLog.create({
       data: { toId: box.toId, boxId, barcode, scannedById: userId },
@@ -95,6 +98,7 @@ export async function scanItem(userId: string, boxId: string, barcode: string) {
     throw new ValidationError("Item not expected in this box");
   }
 
+  const matchingLine = candidateLines.find((l) => l.scannedQty < l.expectedQty);
   if (!matchingLine) {
     throw new ValidationError("Already at expected quantity for this line.");
   }

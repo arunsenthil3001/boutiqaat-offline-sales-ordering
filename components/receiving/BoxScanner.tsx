@@ -178,7 +178,7 @@ export default function BoxScanner({ box }: { box: Box }) {
               value={barcode}
               onChange={(e) => setBarcode(e.target.value)}
               className="mt-1 w-64 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
-              placeholder="Scan or type SKU"
+              placeholder="Scan barcode or type SKU"
             />
           </div>
           <button
