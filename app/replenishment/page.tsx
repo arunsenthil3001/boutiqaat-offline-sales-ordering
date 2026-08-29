@@ -5,6 +5,7 @@ import { getAllowedStoreIds } from "@/lib/store-access";
 import { listReplenishmentRequests } from "@/lib/replenishment";
 import { prisma } from "@/lib/prisma";
 import ReplenishmentControls from "@/components/replenishment/ReplenishmentControls";
+import DeleteRequestButton from "@/components/replenishment/DeleteRequestButton";
 import type { ReplenishmentState } from "@prisma/client";
 
 export default async function ReplenishmentListPage({
@@ -42,6 +43,7 @@ export default async function ReplenishmentListPage({
               <th className="px-4 py-2">Store</th>
               <th className="px-4 py-2">Request Date</th>
               <th className="px-4 py-2">State</th>
+              <th className="px-4 py-2" />
             </tr>
           </thead>
           <tbody>
@@ -57,11 +59,14 @@ export default async function ReplenishmentListPage({
                 <td className="px-4 py-2">
                   <StateBadge state={r.state} />
                 </td>
+                <td className="px-4 py-2 text-right">
+                  {r.state === "draft" && <DeleteRequestButton requestId={r.id} requestName={r.name} />}
+                </td>
               </tr>
             ))}
             {requests.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-zinc-500">
+                <td colSpan={5} className="px-4 py-8 text-center text-zinc-500">
                   No replenishment requests match this filter.
                 </td>
               </tr>

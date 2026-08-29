@@ -59,6 +59,23 @@ export default function RequestDetail({
     }
   }
 
+  async function deleteDraft() {
+    if (!confirm(`Delete ${request.name}? This can't be undone.`)) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/replenishment/${request.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setError(body.error ?? "Could not delete request");
+        return;
+      }
+      router.push("/replenishment");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const confirmFileRef = useRef<HTMLInputElement>(null);
   async function confirmWithExcel() {
     setError(null);
@@ -108,13 +125,22 @@ export default function RequestDetail({
             {request.state}
           </span>
           {isDraft && (
-            <button
-              onClick={submit}
-              disabled={busy || request.lines.length === 0}
-              className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
-            >
-              Submit
-            </button>
+            <>
+              <button
+                onClick={deleteDraft}
+                disabled={busy}
+                className="rounded border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+              >
+                Delete
+              </button>
+              <button
+                onClick={submit}
+                disabled={busy || request.lines.length === 0}
+                className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+              >
+                Submit
+              </button>
+            </>
           )}
         </div>
       </div>

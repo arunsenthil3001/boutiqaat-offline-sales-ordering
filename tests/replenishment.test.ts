@@ -4,6 +4,7 @@ import {
   addRequestLinesBulk,
   confirmReplenishmentRequestWithExcel,
   createReplenishmentRequest,
+  deleteReplenishmentRequest,
   submitReplenishmentRequest,
 } from "@/lib/replenishment";
 import { StoreAccessDeniedError } from "@/lib/store-access";
@@ -48,6 +49,28 @@ describe("Module 1: replenishment requests", () => {
     await grantAccess(user.id, store.id);
     const request = await createReplenishmentRequest(user.id, store.id);
     await expect(submitReplenishmentRequest(user.id, request.id)).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("deletes a draft request outright", async () => {
+    const user = await makeUser();
+    const store = await makeStore();
+    await grantAccess(user.id, store.id);
+    const request = await createReplenishmentRequest(user.id, store.id);
+
+    await deleteReplenishmentRequest(user.id, request.id);
+
+    await expect(prisma.replenishmentRequest.findUniqueOrThrow({ where: { id: request.id } })).rejects.toThrow();
+  });
+
+  it("refuses to delete a request once it's been submitted", async () => {
+    const user = await makeUser();
+    const store = await makeStore();
+    await grantAccess(user.id, store.id);
+    const product = await makeProduct();
+    const request = await draftWithLines(user, store, [{ productId: product.id, requestedQty: 1 }]);
+    await submitReplenishmentRequest(user.id, request.id);
+
+    await expect(deleteReplenishmentRequest(user.id, request.id)).rejects.toBeInstanceOf(ValidationError);
   });
 
   it("bulk-adds lines from a sku/qty file, merging into an existing line rather than duplicating it", async () => {

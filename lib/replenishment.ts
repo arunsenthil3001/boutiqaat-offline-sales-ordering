@@ -340,6 +340,19 @@ export async function confirmReplenishmentRequestWithExcel(
   });
 }
 
+/** Deletes a draft request outright (its lines cascade). Only draft --
+ * once submitted, a request represents something sent onward (to OFS, or
+ * eventually a receiving shipment), so it's rejected instead, never
+ * deleted, to keep that history. A draft was never sent anywhere, so
+ * there's nothing to preserve a record of. */
+export async function deleteReplenishmentRequest(userId: string, requestId: string) {
+  const request = await getReplenishmentRequest(userId, requestId);
+  if (request.state !== "draft") {
+    throw new ValidationError("Only draft requests can be deleted -- reject a submitted one instead");
+  }
+  await prisma.replenishmentRequest.delete({ where: { id: requestId } });
+}
+
 export async function rejectReplenishmentRequest(userId: string, requestId: string) {
   const request = await getReplenishmentRequest(userId, requestId);
   if (request.state === "confirmed" || request.state === "rejected") {
