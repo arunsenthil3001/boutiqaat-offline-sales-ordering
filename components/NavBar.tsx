@@ -19,6 +19,9 @@ export default async function NavBar() {
           <Link href="/receiving" className="text-sm text-zinc-300 hover:text-white">
             Receiving
           </Link>
+          <Link href="/products" className="text-sm text-zinc-300 hover:text-white">
+            Products
+          </Link>
           {user.isSuperuser && (
             <Link href="/admin/store-access" className="text-sm text-zinc-300 hover:text-white">
               Store Access

@@ -3,16 +3,22 @@
 A standalone Next.js prototype (no Odoo) implementing two store operations
 workflows, built to deploy on Vercel with a hosted Postgres database:
 
-- **Module 1 — Store Replenishment Request (PO)**: raise a request (store
-  ops only ever sets `requestedQty` — priority is a brand-level backend
-  concern, not something store ops sets) for a store, optionally attaching
-  a `sku, qty` file right at creation to seed all its lines in one action
-  (the list page's "New Request" control) — or add/bulk-upload lines
-  afterward on the request's own page, one SKU at a time via "Add Line" or
-  via the same kind of file. Then **Submit** it, then **Confirm** it by
-  uploading the WMS confirmation file (`.xlsx` or `.csv`, see format
-  below) once OFS's confirmation email arrives. Confirming auto-creates
-  the matching receiving shipment(s).
+- **Product Catalog**: the SKU master list that populates every SKU
+  dropdown in the app. Upload a `sku, name` file (`/products`) to add or
+  update SKUs — upload never deletes, so a SKU already in use on a request
+  is safe. This is deliberately a separate, standalone catalog rather than
+  something inferred from request data, since the same SKU list is reused
+  across every request.
+- **Module 1 — Store Replenishment Request (PO)**: raise a request for a
+  store (just a store picker + button), then add its lines on the
+  request's own page — either "Add one SKU" (a dropdown sourced from the
+  Product Catalog above + a qty) or "Upload a file" (a `sku, qty` file,
+  merging into an existing line rather than duplicating it). Store ops
+  only ever sets `requestedQty` — priority is a brand-level backend
+  concern, not something store ops sets. Then **Submit** it, then
+  **Confirm** it by uploading the WMS confirmation file (`.xlsx` or
+  `.csv`, see format below) once OFS's confirmation email arrives.
+  Confirming auto-creates the matching receiving shipment(s).
 - **Module 2 — Store Receiving (GRN)**: scan a single barcode per item —
   expected lot/serial is already known (carried forward from the
   replenishment confirmation), so there's nothing to type in. A discrepant
@@ -97,9 +103,11 @@ npm test
 ```
 
 Runs against the same `DATABASE_URL` as the dev server (integration tests,
-not mocked Prisma) — covers store scoping, bulk line upload (merges into
-an existing line rather than duplicating it, rejects unknown SKUs and an
-uploader_id that doesn't match the session), the submit/confirm-via-excel
+not mocked Prisma) — covers store scoping, product catalog upload
+(creates new SKUs, updates existing ones rather than duplicating, rejects
+an empty file), bulk line upload (merges into an existing line rather
+than duplicating it, rejects unknown SKUs and an uploader_id that doesn't
+match the session), the submit/confirm-via-excel
 flow (confirmedQty = sum of QTY per SKU, rejection of missing/unknown SKUs,
 multi-TO/multi-box auto-creation grouped by Transfer Order No → Box →
 product+barcode), the scan-flow guards (unexpected item, over-scan,
@@ -125,15 +133,25 @@ clears its now-stale discrepancy splits).
 4. Re-run `npm run db:seed` once against the production `DATABASE_URL` if
    you want the same demo data there (`DATABASE_URL=... npm run db:seed`).
 
-## Bulk line upload format (draft screen)
+## Product catalog upload format (`/products`)
+
+What actually populates the SKU dropdown everywhere else. Required
+columns (case/spacing-insensitive): `sku`, `name`. Optional: `brand`,
+`tracking` (one of `none`/`lot`/`serial`, defaults to `none`). `.xlsx` or
+`.csv`. Upload is an upsert by `sku` — never deletes, so re-uploading a
+shorter list doesn't remove SKUs already in use on existing requests.
+
+## Bulk line upload format (a request's own page)
 
 For entering a whole request's worth of SKUs at once instead of one at a
-time via "Add Line". Required columns (case/spacing-insensitive): `sku`,
-`qty`. Optional: `uploader_id` — if present, it's cross-checked against
-the authenticated session's id/email (not used for attribution, which
-always follows the session) purely as a sanity check against uploading
-the wrong file. `.xlsx` or `.csv`. A row for a SKU that already has a line
-on the request adds to its `requestedQty` instead of duplicating the line.
+time via "Add one SKU". Required columns (case/spacing-insensitive):
+`sku`, `qty`. Optional: `uploader_id` — if present, it's cross-checked
+against the authenticated session's id/email (not used for attribution,
+which always follows the session) purely as a sanity check against
+uploading the wrong file. `.xlsx` or `.csv`. A row for a SKU that already
+has a line on the request adds to its `requestedQty` instead of
+duplicating the line. Every SKU referenced must already exist in the
+Product Catalog above.
 
 ## Confirmation excel format
 

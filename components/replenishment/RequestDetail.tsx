@@ -39,71 +39,9 @@ export default function RequestDetail({
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const bulkFileInputRef = useRef<HTMLInputElement>(null);
-
-  const [productId, setProductId] = useState(products[0]?.id ?? "");
-  const [requestedQty, setRequestedQty] = useState(1);
 
   const isDraft = request.state === "draft";
   const isSubmitted = request.state === "submitted";
-
-  async function addLine() {
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/replenishment/${request.id}/lines`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ productId, requestedQty: Number(requestedQty) }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setError(body.error ?? "Could not add line");
-        return;
-      }
-      router.refresh();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function removeLine(lineId: string) {
-    setBusy(true);
-    try {
-      await fetch(`/api/replenishment/${request.id}/lines/${lineId}`, { method: "DELETE" });
-      router.refresh();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function bulkAddLines() {
-    setError(null);
-    const file = bulkFileInputRef.current?.files?.[0];
-    if (!file) {
-      setError("Choose a file first");
-      return;
-    }
-    setBusy(true);
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const res = await fetch(`/api/replenishment/${request.id}/lines/bulk`, {
-        method: "POST",
-        body: formData,
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setError(body.error ?? "Could not upload lines");
-        return;
-      }
-      if (bulkFileInputRef.current) bulkFileInputRef.current.value = "";
-      router.refresh();
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function submit() {
     setError(null);
@@ -121,11 +59,12 @@ export default function RequestDetail({
     }
   }
 
+  const confirmFileRef = useRef<HTMLInputElement>(null);
   async function confirmWithExcel() {
     setError(null);
-    const file = fileInputRef.current?.files?.[0];
+    const file = confirmFileRef.current?.files?.[0];
     if (!file) {
-      setError("Choose the WMS confirmation excel file first");
+      setError("Choose the WMS confirmation file first");
       return;
     }
     setBusy(true);
@@ -141,6 +80,16 @@ export default function RequestDetail({
         setError(body.error ?? "Could not confirm request");
         return;
       }
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeLine(lineId: string) {
+    setBusy(true);
+    try {
+      await fetch(`/api/replenishment/${request.id}/lines/${lineId}`, { method: "DELETE" });
       router.refresh();
     } finally {
       setBusy(false);
@@ -173,12 +122,12 @@ export default function RequestDetail({
       {isSubmitted && (
         <div className="mt-6 rounded-lg border border-blue-200 bg-blue-50 p-4">
           <p className="text-sm text-blue-900">
-            Awaiting OFS confirmation email. Once received, upload the WMS confirmation excel (columns: Item No,
-            Barcode, QTY, Box, Transfer Order No, Expiry Date) to confirm this request and generate the receiving
-            shipment(s).
+            Awaiting OFS confirmation email. Once received, upload the WMS confirmation file (`.xlsx` or `.csv`,
+            columns: Item No, Barcode, QTY, Box, Transfer Order No, Expiry Date) to confirm this request and
+            generate the receiving shipment(s).
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <input ref={fileInputRef} type="file" accept=".xlsx,.xls,.csv" className="text-sm text-zinc-900" />
+            <input ref={confirmFileRef} type="file" accept=".xlsx,.xls,.csv" className="text-sm text-zinc-900" />
             <button
               onClick={confirmWithExcel}
               disabled={busy}
@@ -230,9 +179,7 @@ export default function RequestDetail({
                   <td className="px-4 py-2 text-right">{line.requestedQty}</td>
                   <td className="px-4 py-2 text-right">
                     <span className={gap > 0 ? "font-medium text-amber-600" : ""}>{line.confirmedQty}</span>
-                    {gap > 0 && (
-                      <span className="ml-2 text-xs text-amber-600">(short by {gap})</span>
-                    )}
+                    {gap > 0 && <span className="ml-2 text-xs text-amber-600">(short by {gap})</span>}
                   </td>
                   {isDraft && (
                     <td className="px-4 py-2 text-right">
@@ -259,62 +206,165 @@ export default function RequestDetail({
         </table>
       </div>
 
-      {isDraft && (
-        <div className="mt-6 flex flex-wrap items-end gap-3 rounded-lg border border-zinc-200 bg-white p-4">
-          <div>
-            <label className="block text-xs font-medium text-zinc-500">Product</label>
-            <select
-              value={productId}
-              onChange={(e) => setProductId(e.target.value)}
-              className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
-            >
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.sku})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-zinc-500">Requested Qty</label>
-            <input
-              type="number"
-              min={1}
-              value={requestedQty}
-              onChange={(e) => setRequestedQty(Number(e.target.value))}
-              className="mt-1 w-24 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
-            />
-          </div>
+      {isDraft && <AddLines requestId={request.id} products={products} onChanged={() => router.refresh()} />}
+    </div>
+  );
+}
+
+function AddLines({
+  requestId,
+  products,
+  onChanged,
+}: {
+  requestId: string;
+  products: Product[];
+  onChanged: () => void;
+}) {
+  const [mode, setMode] = useState<"manual" | "file">("manual");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const [productId, setProductId] = useState(products[0]?.id ?? "");
+  const [requestedQty, setRequestedQty] = useState(1);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  async function addLine() {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/replenishment/${requestId}/lines`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productId, requestedQty: Number(requestedQty) }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setError(body.error ?? "Could not add line");
+        return;
+      }
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function uploadFile() {
+    setError(null);
+    const file = fileInputRef.current?.files?.[0];
+    if (!file) {
+      setError("Choose a file first");
+      return;
+    }
+    setBusy(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch(`/api/replenishment/${requestId}/lines/bulk`, {
+        method: "POST",
+        body: formData,
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setError(body.error ?? "Could not upload lines");
+        return;
+      }
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-6 rounded-lg border border-zinc-200 bg-white p-4">
+      <div className="flex items-center justify-between">
+        <div className="flex gap-1">
           <button
-            onClick={addLine}
-            disabled={busy || !productId}
-            className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+            onClick={() => setMode("manual")}
+            className={`rounded px-3 py-1.5 text-sm font-medium ${
+              mode === "manual" ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"
+            }`}
           >
-            Add Line
+            Add one SKU
           </button>
+          <button
+            onClick={() => setMode("file")}
+            className={`rounded px-3 py-1.5 text-sm font-medium ${
+              mode === "file" ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"
+            }`}
+          >
+            Upload a file
+          </button>
+        </div>
+        <Link href="/products" className="text-xs text-zinc-500 hover:underline">
+          Don&apos;t see your SKU? Manage the SKU list &rarr;
+        </Link>
+      </div>
+
+      {mode === "manual" && (
+        <div className="mt-4 flex flex-wrap items-end gap-3">
+          {products.length === 0 ? (
+            <p className="text-sm text-zinc-500">
+              No SKUs in the catalog yet. <Link href="/products" className="underline">Upload one</Link> first.
+            </p>
+          ) : (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-zinc-500">Product</label>
+                <select
+                  value={productId}
+                  onChange={(e) => setProductId(e.target.value)}
+                  className="mt-1 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
+                >
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.sku})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-500">Requested Qty</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={requestedQty}
+                  onChange={(e) => setRequestedQty(Number(e.target.value))}
+                  className="mt-1 w-24 rounded border border-zinc-300 px-2 py-1 text-sm text-zinc-900"
+                />
+              </div>
+              <button
+                onClick={addLine}
+                disabled={busy || !productId}
+                className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+              >
+                Add Line
+              </button>
+            </>
+          )}
         </div>
       )}
 
-      {isDraft && (
-        <div className="mt-4 flex flex-wrap items-end gap-3 rounded-lg border border-dashed border-zinc-300 bg-white p-4">
+      {mode === "file" && (
+        <div className="mt-4 flex flex-wrap items-end gap-3">
           <div>
-            <label className="block text-xs font-medium text-zinc-500">
-              Or bulk-add from a file (columns: sku, qty, optional uploader_id)
-            </label>
-            <input ref={bulkFileInputRef} type="file" accept=".xlsx,.xls,.csv" className="mt-1 text-sm text-zinc-900" />
+            <label className="block text-xs font-medium text-zinc-500">File (columns: sku, qty)</label>
+            <input ref={fileInputRef} type="file" accept=".xlsx,.xls,.csv" className="mt-1 text-sm text-zinc-900" />
           </div>
           <button
-            onClick={bulkAddLines}
+            onClick={uploadFile}
             disabled={busy}
-            className="rounded border border-zinc-300 px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+            className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
           >
-            Upload Lines
+            Upload
           </button>
           <span className="text-xs text-zinc-500">
             A SKU that already has a line adds to its requested qty instead of duplicating it.
           </span>
         </div>
       )}
+
+      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
     </div>
   );
 }

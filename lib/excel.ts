@@ -156,6 +156,72 @@ export function parseBulkLinesFile(buffer: ArrayBuffer): BulkLineRow[] {
   });
 }
 
+export type ProductCatalogRow = {
+  sku: string;
+  name: string;
+  brand: string | null;
+  tracking: "none" | "lot" | "serial";
+};
+
+const CATALOG_SKU_HEADERS = new Set(["sku", "skuid", "itemno"]);
+const CATALOG_NAME_HEADERS = new Set(["name", "skuname", "productname"]);
+const CATALOG_BRAND_HEADERS = new Set(["brand"]);
+const CATALOG_TRACKING_HEADERS = new Set(["tracking", "trackingtype"]);
+const TRACKING_VALUES = new Set(["none", "lot", "serial"]);
+
+/**
+ * Parses the SKU master list upload: what actually populates the SKU
+ * dropdown everywhere else in the app (Module 1's "Add Line", the bulk
+ * line uploads). Required: `sku`, `name`. Optional: `brand`, `tracking`
+ * (one of none/lot/serial, defaults to none).
+ */
+export function parseProductCatalogFile(buffer: ArrayBuffer): ProductCatalogRow[] {
+  const workbook = XLSX.read(buffer, { type: "array" });
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) {
+    throw new ValidationError("The uploaded file has no sheets");
+  }
+  const sheet = workbook.Sheets[sheetName];
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
+  if (rows.length === 0) {
+    throw new ValidationError("The uploaded file has no data rows");
+  }
+
+  const headerMap = new Map<string, string>();
+  for (const key of Object.keys(rows[0])) {
+    headerMap.set(normalizeHeader(key), key);
+  }
+  const find = (set: Set<string>) => [...set].map((h) => headerMap.get(h)).find(Boolean);
+
+  const skuKey = find(CATALOG_SKU_HEADERS);
+  const nameKey = find(CATALOG_NAME_HEADERS);
+  const brandKey = find(CATALOG_BRAND_HEADERS);
+  const trackingKey = find(CATALOG_TRACKING_HEADERS);
+
+  if (!skuKey) throw new ValidationError('The uploaded file is missing a "sku" column');
+  if (!nameKey) throw new ValidationError('The uploaded file is missing a "name" column');
+
+  return rows.map((row, index) => {
+    const rowNum = index + 2;
+
+    const sku = String(row[skuKey] ?? "").trim();
+    if (!sku) throw new ValidationError(`Row ${rowNum} is missing a sku value`);
+
+    const name = String(row[nameKey] ?? "").trim();
+    if (!name) throw new ValidationError(`Row ${rowNum} is missing a name value`);
+
+    const brandRaw = brandKey ? String(row[brandKey] ?? "").trim() : "";
+
+    const trackingRaw = trackingKey ? String(row[trackingKey] ?? "").trim().toLowerCase() : "";
+    if (trackingRaw && !TRACKING_VALUES.has(trackingRaw)) {
+      throw new ValidationError(`Row ${rowNum} has an invalid tracking value "${trackingRaw}" (expected none/lot/serial)`);
+    }
+    const tracking = (trackingRaw || "none") as "none" | "lot" | "serial";
+
+    return { sku, name, brand: brandRaw || null, tracking };
+  });
+}
+
 /** Builds a downloadable .xlsx file from an array of plain row objects --
  * used for the Scan Log / Validation Summary / TO Report exports, whose
  * column order must match the WMS format exactly. */

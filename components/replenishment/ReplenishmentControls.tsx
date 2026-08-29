@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 type Store = { id: string; name: string; code: string };
@@ -13,7 +13,6 @@ export default function ReplenishmentControls({ stores }: { stores: Store[] }) {
   const [newStoreId, setNewStoreId] = useState(stores[0]?.id ?? "");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   function updateFilter(key: "store" | "state", value: string) {
     const params = new URLSearchParams(searchParams.toString());
@@ -38,28 +37,6 @@ export default function ReplenishmentControls({ stores }: { stores: Store[] }) {
         return;
       }
       const created = await res.json();
-
-      // Optional: seed the new request's lines straight from a sku/qty
-      // file, so raising a request can be a single action instead of
-      // create-then-separately-upload. If this fails, the request still
-      // exists (just empty) -- surface the error and land on its page,
-      // where the same bulk-upload control is available to retry.
-      const file = fileInputRef.current?.files?.[0];
-      if (file) {
-        const formData = new FormData();
-        formData.append("file", file);
-        const uploadRes = await fetch(`/api/replenishment/${created.id}/lines/bulk`, {
-          method: "POST",
-          body: formData,
-        });
-        if (!uploadRes.ok) {
-          const body = await uploadRes.json().catch(() => ({}));
-          setError(
-            `Request ${created.name} was created, but the file upload failed: ${body.error ?? "unknown error"}. You can retry the upload on its page.`
-          );
-        }
-      }
-
       router.push(`/replenishment/${created.id}`);
     } finally {
       setCreating(false);
@@ -103,7 +80,7 @@ export default function ReplenishmentControls({ stores }: { stores: Store[] }) {
         </div>
 
         {stores.length > 0 && (
-          <div className="flex flex-wrap items-end gap-2">
+          <div className="flex items-end gap-2">
             <div>
               <label className="block text-xs font-medium text-zinc-500">New request for</label>
               <select
@@ -117,12 +94,6 @@ export default function ReplenishmentControls({ stores }: { stores: Store[] }) {
                   </option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-zinc-500">
-                Lines from file (optional — sku, qty)
-              </label>
-              <input ref={fileInputRef} type="file" accept=".xlsx,.xls,.csv" className="mt-1 text-sm text-zinc-900" />
             </div>
             <button
               onClick={createRequest}
