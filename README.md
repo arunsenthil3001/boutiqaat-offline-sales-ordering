@@ -3,14 +3,16 @@
 A standalone Next.js prototype (no Odoo) implementing two store operations
 workflows, built to deploy on Vercel with a hosted Postgres database:
 
-- **Module 1 — Store Replenishment Request (PO)**: draft a request (store
+- **Module 1 — Store Replenishment Request (PO)**: raise a request (store
   ops only ever sets `requestedQty` — priority is a brand-level backend
-  concern, not something store ops sets) — either one SKU at a time via
-  "Add Line", or by bulk-uploading a simple `sku, qty` file so a whole
-  request's worth of SKUs can be keyed in at once — then **Submit** it,
-  then **Confirm** it by uploading the WMS confirmation file (`.xlsx` or
-  `.csv`, see format below) once OFS's confirmation email arrives.
-  Confirming auto-creates the matching receiving shipment(s).
+  concern, not something store ops sets) for a store, optionally attaching
+  a `sku, qty` file right at creation to seed all its lines in one action
+  (the list page's "New Request" control) — or add/bulk-upload lines
+  afterward on the request's own page, one SKU at a time via "Add Line" or
+  via the same kind of file. Then **Submit** it, then **Confirm** it by
+  uploading the WMS confirmation file (`.xlsx` or `.csv`, see format
+  below) once OFS's confirmation email arrives. Confirming auto-creates
+  the matching receiving shipment(s).
 - **Module 2 — Store Receiving (GRN)**: scan a single barcode per item —
   expected lot/serial is already known (carried forward from the
   replenishment confirmation), so there's nothing to type in. A discrepant
