@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addRequestLine,
+  addRequestLinesBulk,
   confirmReplenishmentRequestWithExcel,
   createReplenishmentRequest,
   submitReplenishmentRequest,
@@ -47,6 +48,52 @@ describe("Module 1: replenishment requests", () => {
     await grantAccess(user.id, store.id);
     const request = await createReplenishmentRequest(user.id, store.id);
     await expect(submitReplenishmentRequest(user.id, request.id)).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("bulk-adds lines from a sku/qty file, merging into an existing line rather than duplicating it", async () => {
+    const user = await makeUser();
+    const store = await makeStore();
+    await grantAccess(user.id, store.id);
+    const shirt = await makeProduct();
+    const watch = await makeProduct();
+
+    const request = await createReplenishmentRequest(user.id, store.id);
+    await addRequestLine(user.id, request.id, { productId: shirt.id, requestedQty: 10 });
+
+    const lines = await addRequestLinesBulk(user.id, request.id, [
+      { sku: shirt.sku, qty: 5, uploaderId: null }, // merges into the existing line: 10 + 5
+      { sku: watch.sku, qty: 3, uploaderId: null }, // creates a new line
+    ]);
+
+    const shirtLine = lines.find((l) => l.productId === shirt.id)!;
+    const watchLine = lines.find((l) => l.productId === watch.id)!;
+    expect(shirtLine.requestedQty).toBe(15);
+    expect(watchLine.requestedQty).toBe(3);
+  });
+
+  it("rejects a bulk-upload whose uploader_id doesn't match the authenticated session", async () => {
+    const user = await makeUser();
+    const store = await makeStore();
+    await grantAccess(user.id, store.id);
+    const product = await makeProduct();
+    const request = await createReplenishmentRequest(user.id, store.id);
+
+    await expect(
+      addRequestLinesBulk(user.id, request.id, [
+        { sku: product.sku, qty: 1, uploaderId: "someone-else@example.com" },
+      ])
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("rejects a bulk-upload referencing an unknown SKU", async () => {
+    const user = await makeUser();
+    const store = await makeStore();
+    await grantAccess(user.id, store.id);
+    const request = await createReplenishmentRequest(user.id, store.id);
+
+    await expect(
+      addRequestLinesBulk(user.id, request.id, [{ sku: "SKU-DOES-NOT-EXIST", qty: 1, uploaderId: null }])
+    ).rejects.toBeInstanceOf(ValidationError);
   });
 
   it("confirms via the WMS excel rows: confirmedQty = sum of QTY per SKU (real format has an explicit qty column)", async () => {

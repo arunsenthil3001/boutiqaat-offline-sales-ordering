@@ -5,10 +5,12 @@ workflows, built to deploy on Vercel with a hosted Postgres database:
 
 - **Module 1 — Store Replenishment Request (PO)**: draft a request (store
   ops only ever sets `requestedQty` — priority is a brand-level backend
-  concern, not something store ops sets), **Submit** it, then **Confirm**
-  it by uploading the WMS confirmation excel (see format below) once OFS's
-  confirmation email arrives. Confirming auto-creates the matching
-  receiving shipment(s).
+  concern, not something store ops sets) — either one SKU at a time via
+  "Add Line", or by bulk-uploading a simple `sku, qty` file so a whole
+  request's worth of SKUs can be keyed in at once — then **Submit** it,
+  then **Confirm** it by uploading the WMS confirmation file (`.xlsx` or
+  `.csv`, see format below) once OFS's confirmation email arrives.
+  Confirming auto-creates the matching receiving shipment(s).
 - **Module 2 — Store Receiving (GRN)**: scan a single barcode per item —
   expected lot/serial is already known (carried forward from the
   replenishment confirmation), so there's nothing to type in. A discrepant
@@ -42,6 +44,19 @@ Next.js 16 (App Router) + TypeScript, Prisma 6 + PostgreSQL, Tailwind CSS,
 Vitest. Auth is a minimal email/password + signed session cookie (no
 external identity provider) — sufficient for a prototype, not production
 SSO.
+
+**Database connection**: [`@prisma/adapter-neon`](https://www.prisma.io/docs/orm/overview/databases/neon)
+is used whenever `DATABASE_URL` points at actual Neon infrastructure
+(detected by hostname), talking to Neon over its HTTP/WebSocket proxy
+instead of raw TCP. A plain TCP `PrismaClient` pays real, consistent
+latency on serverless: every cold Vercel invocation needs a fresh
+TCP+TLS+Postgres-auth handshake against Neon's pooler, on top of Neon's
+own compute cold-start if it had scaled to zero -- that was the dominant
+cost behind slow page loads, not application code (it showed up as
+multiple seconds *per query*, even on repeat requests against an already
+warm compute). The adapter is skipped for local dev against a non-Neon
+Postgres (e.g. `prisma dev`'s local proxy), which doesn't speak Neon's
+protocol -- see `lib/prisma.ts`.
 
 ## Local setup
 
@@ -80,7 +95,9 @@ npm test
 ```
 
 Runs against the same `DATABASE_URL` as the dev server (integration tests,
-not mocked Prisma) — covers store scoping, the submit/confirm-via-excel
+not mocked Prisma) — covers store scoping, bulk line upload (merges into
+an existing line rather than duplicating it, rejects unknown SKUs and an
+uploader_id that doesn't match the session), the submit/confirm-via-excel
 flow (confirmedQty = sum of QTY per SKU, rejection of missing/unknown SKUs,
 multi-TO/multi-box auto-creation grouped by Transfer Order No → Box →
 product+barcode), the scan-flow guards (unexpected item, over-scan,
@@ -106,12 +123,22 @@ clears its now-stale discrepancy splits).
 4. Re-run `npm run db:seed` once against the production `DATABASE_URL` if
    you want the same demo data there (`DATABASE_URL=... npm run db:seed`).
 
+## Bulk line upload format (draft screen)
+
+For entering a whole request's worth of SKUs at once instead of one at a
+time via "Add Line". Required columns (case/spacing-insensitive): `sku`,
+`qty`. Optional: `uploader_id` — if present, it's cross-checked against
+the authenticated session's id/email (not used for attribution, which
+always follows the session) purely as a sanity check against uploading
+the wrong file. `.xlsx` or `.csv`. A row for a SKU that already has a line
+on the request adds to its `requestedQty` instead of duplicating the line.
+
 ## Confirmation excel format
 
-Matches the real WMS export format (validated against an actual sample
-file), not a simplified placeholder. Required columns (header matching is
-case/spacing-insensitive): `Item No` (SKU), `QTY`, `Box`, `Transfer Order
-No`. Optional: `Barcode` (composite scan code, e.g.
+`.xlsx` or `.csv` — matches the real WMS export format (validated against
+an actual sample file), not a simplified placeholder. Required columns
+(header matching is case/spacing-insensitive): `Item No` (SKU), `QTY`,
+`Box`, `Transfer Order No`. Optional: `Barcode` (composite scan code, e.g.
 `MU-00016056_LOT00134741` — this is literally what gets scanned during
 receiving) and `Expiry Date`.
 

@@ -40,6 +40,7 @@ export default function RequestDetail({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const bulkFileInputRef = useRef<HTMLInputElement>(null);
 
   const [productId, setProductId] = useState(products[0]?.id ?? "");
   const [requestedQty, setRequestedQty] = useState(1);
@@ -71,6 +72,33 @@ export default function RequestDetail({
     setBusy(true);
     try {
       await fetch(`/api/replenishment/${request.id}/lines/${lineId}`, { method: "DELETE" });
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function bulkAddLines() {
+    setError(null);
+    const file = bulkFileInputRef.current?.files?.[0];
+    if (!file) {
+      setError("Choose a file first");
+      return;
+    }
+    setBusy(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch(`/api/replenishment/${request.id}/lines/bulk`, {
+        method: "POST",
+        body: formData,
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setError(body.error ?? "Could not upload lines");
+        return;
+      }
+      if (bulkFileInputRef.current) bulkFileInputRef.current.value = "";
       router.refresh();
     } finally {
       setBusy(false);
@@ -264,6 +292,27 @@ export default function RequestDetail({
           >
             Add Line
           </button>
+        </div>
+      )}
+
+      {isDraft && (
+        <div className="mt-4 flex flex-wrap items-end gap-3 rounded-lg border border-dashed border-zinc-300 bg-white p-4">
+          <div>
+            <label className="block text-xs font-medium text-zinc-500">
+              Or bulk-add from a file (columns: sku, qty, optional uploader_id)
+            </label>
+            <input ref={bulkFileInputRef} type="file" accept=".xlsx,.xls,.csv" className="mt-1 text-sm text-zinc-900" />
+          </div>
+          <button
+            onClick={bulkAddLines}
+            disabled={busy}
+            className="rounded border border-zinc-300 px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+          >
+            Upload Lines
+          </button>
+          <span className="text-xs text-zinc-500">
+            A SKU that already has a line adds to its requested qty instead of duplicating it.
+          </span>
         </div>
       )}
     </div>

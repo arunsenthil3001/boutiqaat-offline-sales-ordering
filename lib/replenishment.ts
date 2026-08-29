@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { nextSequence } from "@/lib/sequence";
 import { assertStoreAccess, getAllowedStoreIds } from "@/lib/store-access";
 import { NotFoundError, ValidationError } from "@/lib/errors";
-import type { ConfirmedUnitRow } from "@/lib/excel";
+import type { BulkLineRow, ConfirmedUnitRow } from "@/lib/excel";
 import type { PriorityWeight, ReplenishmentState } from "@prisma/client";
 
 export async function listReplenishmentRequests(
@@ -73,6 +73,76 @@ export async function addRequestLine(
       priorityWeight: input.priorityWeight ?? "combined",
     },
     include: { product: true },
+  });
+}
+
+/**
+ * Bulk line entry for the draft screen: upload a simple sku/qty/uploader_id
+ * file instead of using "Add Line" one SKU at a time. `uploaderId`, when
+ * present in the file, is only cross-checked against the authenticated
+ * session (by id or email) as a sanity check against uploading the wrong
+ * file -- it never determines attribution, which always follows the
+ * session per Module 3.
+ *
+ * A row for a SKU that already has a line on this request adds to that
+ * line's requestedQty rather than creating a duplicate line.
+ */
+export async function addRequestLinesBulk(userId: string, requestId: string, rows: BulkLineRow[]) {
+  const request = await getReplenishmentRequest(userId, requestId);
+  if (request.state !== "draft") {
+    throw new ValidationError("Lines can only be added while the request is in draft");
+  }
+  if (rows.length === 0) {
+    throw new ValidationError("The uploaded file has no rows");
+  }
+
+  const currentUser = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  const mismatchedUploader = rows.find(
+    (r) =>
+      r.uploaderId &&
+      r.uploaderId.toLowerCase() !== currentUser.id.toLowerCase() &&
+      r.uploaderId.toLowerCase() !== currentUser.email.toLowerCase()
+  );
+  if (mismatchedUploader) {
+    throw new ValidationError(
+      `Uploaded file's uploader_id ("${mismatchedUploader.uploaderId}") doesn't match your account (${currentUser.email}) -- check you're uploading the right file`
+    );
+  }
+
+  const skus = [...new Set(rows.map((r) => r.sku))];
+  const products = await prisma.product.findMany({ where: { sku: { in: skus } } });
+  const productBySku = new Map(products.map((p) => [p.sku, p]));
+  const unknownSkus = skus.filter((sku) => !productBySku.has(sku));
+  if (unknownSkus.length > 0) {
+    throw new ValidationError(`Unknown SKU(s) in uploaded file: ${unknownSkus.join(", ")}`);
+  }
+
+  const qtyByProductId = new Map<string, number>();
+  for (const row of rows) {
+    const productId = productBySku.get(row.sku)!.id;
+    qtyByProductId.set(productId, (qtyByProductId.get(productId) ?? 0) + row.qty);
+  }
+
+  const existingLineByProductId = new Map(request.lines.map((l) => [l.productId, l]));
+
+  return prisma.$transaction(async (tx) => {
+    for (const [productId, qty] of qtyByProductId) {
+      const existing = existingLineByProductId.get(productId);
+      if (existing) {
+        await tx.replenishmentRequestLine.update({
+          where: { id: existing.id },
+          data: { requestedQty: existing.requestedQty + qty },
+        });
+      } else {
+        await tx.replenishmentRequestLine.create({
+          data: { requestId, productId, requestedQty: qty },
+        });
+      }
+    }
+    return tx.replenishmentRequestLine.findMany({
+      where: { requestId },
+      include: { product: true },
+    });
   });
 }
 

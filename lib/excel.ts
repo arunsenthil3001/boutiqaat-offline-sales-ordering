@@ -97,6 +97,65 @@ export function parseConfirmedUnitsExcel(buffer: ArrayBuffer): ConfirmedUnitRow[
   });
 }
 
+export type BulkLineRow = { sku: string; qty: number; uploaderId: string | null };
+
+const BULK_SKU_HEADERS = new Set(["sku", "skuid", "itemno"]);
+const BULK_QTY_HEADERS = new Set(["qty", "quantity"]);
+const BULK_UPLOADER_HEADERS = new Set(["uploaderid", "uploader", "uploadedby"]);
+
+/**
+ * Parses the simple bulk-line upload file for Module 1's draft screen:
+ * just `sku`, `qty`, and an optional `uploader_id` column, so store ops can
+ * key in a whole request's worth of SKUs in a spreadsheet instead of one
+ * line at a time. `uploader_id` is not trusted for attribution (the line
+ * is always attributed to the authenticated session, per Module 3) -- if
+ * present it's only cross-checked against the uploading user as a sanity
+ * check against pasting the wrong file, see addRequestLinesBulk in
+ * lib/replenishment.ts.
+ */
+export function parseBulkLinesFile(buffer: ArrayBuffer): BulkLineRow[] {
+  const workbook = XLSX.read(buffer, { type: "array" });
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) {
+    throw new ValidationError("The uploaded file has no sheets");
+  }
+  const sheet = workbook.Sheets[sheetName];
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
+  if (rows.length === 0) {
+    throw new ValidationError("The uploaded file has no data rows");
+  }
+
+  const headerMap = new Map<string, string>();
+  for (const key of Object.keys(rows[0])) {
+    headerMap.set(normalizeHeader(key), key);
+  }
+  const find = (set: Set<string>) => [...set].map((h) => headerMap.get(h)).find(Boolean);
+
+  const skuKey = find(BULK_SKU_HEADERS);
+  const qtyKey = find(BULK_QTY_HEADERS);
+  const uploaderKey = find(BULK_UPLOADER_HEADERS);
+
+  if (!skuKey) throw new ValidationError('The uploaded file is missing a "sku" column');
+  if (!qtyKey) throw new ValidationError('The uploaded file is missing a "qty" column');
+
+  return rows.map((row, index) => {
+    const rowNum = index + 2;
+
+    const sku = String(row[skuKey] ?? "").trim();
+    if (!sku) throw new ValidationError(`Row ${rowNum} is missing a sku value`);
+
+    const qtyRaw = row[qtyKey];
+    const qty = typeof qtyRaw === "number" ? qtyRaw : parseFloat(String(qtyRaw));
+    if (!Number.isFinite(qty) || qty <= 0) {
+      throw new ValidationError(`Row ${rowNum} has an invalid qty value`);
+    }
+
+    const uploaderRaw = uploaderKey ? String(row[uploaderKey] ?? "").trim() : "";
+
+    return { sku, qty, uploaderId: uploaderRaw || null };
+  });
+}
+
 /** Builds a downloadable .xlsx file from an array of plain row objects --
  * used for the Scan Log / Validation Summary / TO Report exports, whose
  * column order must match the WMS format exactly. */
