@@ -69,6 +69,30 @@ async function getBoxWithAccessCheck(userId: string, boxId: string) {
   return box;
 }
 
+/** Leaner than getBoxWithAccessCheck: scanItem only ever needs
+ * productId/lotSerial/expectedQty/scannedQty per line, not the full
+ * product record or discrepancy splits -- on the highest-frequency action
+ * in the app (a warehouse team scanning item after item), the extra joins
+ * are pure overhead. */
+async function getBoxForScan(userId: string, boxId: string) {
+  const box = await prisma.receivingBox.findUnique({
+    where: { id: boxId },
+    select: {
+      id: true,
+      toId: true,
+      state: true,
+      recountGeneration: true,
+      to: { select: { storeId: true } },
+      lines: {
+        select: { id: true, productId: true, lotSerial: true, expectedQty: true, scannedQty: true },
+      },
+    },
+  });
+  if (!box) throw new NotFoundError("Box not found");
+  await assertStoreAccess(userId, box.to.storeId);
+  return box;
+}
+
 /**
  * action_scan_item(): the core scan-flow used by the box receiving screen.
  *
@@ -86,7 +110,7 @@ async function getBoxWithAccessCheck(userId: string, boxId: string) {
  * Nothing is ever silently dropped.
  */
 export async function scanItem(userId: string, boxId: string, barcode: string) {
-  const box = await getBoxWithAccessCheck(userId, boxId);
+  const box = await getBoxForScan(userId, boxId);
   if (box.state === "completed" || box.state === "completed_discrepancy") {
     throw new ValidationError("Box is already completed. Use Recount to reopen it before scanning.");
   }
@@ -131,10 +155,16 @@ export async function scanItem(userId: string, boxId: string, barcode: string) {
     const updated = await tx.receivingBoxLine.update({
       where: { id: matchingLine.id },
       data: { scannedQty: { increment: 1 } },
-      include: { product: true },
     });
+    // recomputeToState only needs to run when a box's state actually
+    // changes -- that's a one-time transition per box (not_started ->
+    // in_progress on its first scan), not something that can change again
+    // on every subsequent scan within an already in_progress box. Skipping
+    // it there cuts two DB round-trips off the vast majority of scans,
+    // which matters a lot on the single highest-frequency action in the app.
     if (box.state === "not_started") {
       await tx.receivingBox.update({ where: { id: boxId }, data: { state: "in_progress" } });
+      await recomputeToState(tx, box.toId);
     }
     await tx.receivingScanEvent.create({
       data: {
@@ -148,7 +178,6 @@ export async function scanItem(userId: string, boxId: string, barcode: string) {
         scannedById: userId,
       },
     });
-    await recomputeToState(tx, box.toId);
     return updated;
   });
 
